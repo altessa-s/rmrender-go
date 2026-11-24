@@ -42,7 +42,6 @@
 #define rm_edit_cut_stroke rmrgo_rm_edit_cut_stroke
 #define rm_edit_delete_layer rmrgo_rm_edit_delete_layer
 #define rm_edit_erase rmrgo_rm_edit_erase
-#define rm_edit_forget_previous rmrgo_rm_edit_forget_previous
 #define rm_edit_insert_stroke rmrgo_rm_edit_insert_stroke
 #define rm_edit_layers rmrgo_rm_edit_layers
 #define rm_edit_layers_free rmrgo_rm_edit_layers_free
@@ -52,6 +51,7 @@
 #define rm_edit_replace_text rmrgo_rm_edit_replace_text
 #define rm_edit_set_node_name rmrgo_rm_edit_set_node_name
 #define rm_edit_set_node_visible rmrgo_rm_edit_set_node_visible
+#define rm_edit_stroke_successors rmrgo_rm_edit_stroke_successors
 #define rm_edit_transform_stroke rmrgo_rm_edit_transform_stroke
 #define rm_edit_transform_strokes rmrgo_rm_edit_transform_strokes
 #define rm_edit_undo rmrgo_rm_edit_undo

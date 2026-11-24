@@ -213,7 +213,7 @@ static rm_status set_node(rm_edit_session* s, rm_item_id node, rm_item_id stamp,
   }
   if (!target.end) return report(error, RM_ERR_ITEMS_NOT_FOUND);
   RM_TRY(rm_edit_check_location(r.data, r.size, node, (rm_item_id){0},
-                                (rm_item_id){0}, nullptr, error));
+                                (rm_item_id){0}, true, error));
   size_t kept = target.end - target.body - (end - begin);
   if (replacement->count > UINT32_MAX - kept)
     return report(error, RM_ERR_TOO_MANY_TO_NUMBER);
@@ -288,15 +288,35 @@ rm_status rm_edit_check_ids(const uint8_t* data, size_t size, rm_item_id first,
       rm_item_preamble item;
       RM_TRY(rm_parse_item_preamble(&body, &item));
       if (rm_id_overlaps(item.id, item.deleted ? item.deleted : 1, first,
-                         count))
+                         count) ||
+          rm_id_overlaps(item.parent, 1, first, count) ||
+          rm_id_overlaps(item.left, 1, first, count) ||
+          rm_id_overlaps(item.right, 1, first, count))
         return RM_ERR_INVALID_ARGUMENT;
+      /* A group link can be the only surviving mention of its child. */
+      if (h.type == 4 && rm_match_tag(&body, 6, RM_TAG_LENGTH4)) {
+        rm_reader field;
+        rm_crdt_id child;
+        uint8_t kind;
+        RM_TRY(rm_read_subblock(&body, &field));
+        RM_TRY(rm_read_u8(&field, &kind));
+        RM_TRY(rm_read_crdt(&field, 2, &child));
+        if (rm_id_overlaps(child, 1, first, count))
+          return RM_ERR_INVALID_ARGUMENT;
+      }
     } else if (h.type == 1 || h.type == 2 || h.type == 13) {
       if (h.type != 13) {
         rm_crdt_id id;
         RM_TRY(rm_read_crdt(&body, 1, &id));
         if (rm_id_overlaps(id, 1, first, count)) return RM_ERR_INVALID_ARGUMENT;
       }
-      if (h.type == 1) continue;
+      if (h.type == 1) {
+        rm_crdt_id target;
+        RM_TRY(rm_read_crdt(&body, 2, &target));
+        if (rm_id_overlaps(target, 1, first, count))
+          return RM_ERR_INVALID_ARGUMENT;
+        continue;
+      }
       while (rm_reader_remaining(&body)) {
         uint32_t tag;
         uint8_t kind;
@@ -329,53 +349,35 @@ rm_status rm_edit_insert_stroke(rm_edit_session* s, rm_item_id parent,
     if (!isfinite(stroke->points[i].x) || !isfinite(stroke->points[i].y))
       return report(error, RM_ERR_INVALID_ARGUMENT);
   }
-  bool found_parent = false, found_left = zero_id(left),
-       found_right = zero_id(right);
   rm_reader r = {.data = s->current->bytes,
                  .size = s->current->size,
                  .offset = RM_HEADER_LENGTH};
+  rm_status status = rm_edit_check_ids(r.data, r.size, id, 1);
+  if (status != RM_OK) return report(error, status);
+  bool has_metadata = false;
   while (rm_reader_remaining(&r) >= 8) {
     rm_block_header b;
-    rm_status status = rm_read_block_header(&r, &b);
+    status = rm_read_block_header(&r, &b);
     if (status != RM_OK) return report(error, status);
-    rm_reader body = r;
-    body.size = b.end;
     if (b.type == 2) {
+      rm_reader body = r;
+      body.size = b.end;
       rm_crdt_id node;
       status = rm_read_crdt(&body, 1, &node);
       if (status != RM_OK) return report(error, status);
-      if (rm_crdt_equal(node, rm_crdt_of(id)))
-        return report(error, RM_ERR_INVALID_ARGUMENT);
-      if (rm_crdt_equal(node, rm_crdt_of(parent))) found_parent = true;
-    } else if (sequence_type(b.type)) {
-      rm_item_preamble item;
-      status = rm_parse_item_preamble(&body, &item);
-      if (status != RM_OK) return report(error, status);
-      uint64_t span = item.deleted ? item.deleted : 1;
-      if (item.id.author == id.author && item.id.counter <= id.counter &&
-          id.counter - item.id.counter < span)
-        return report(error, RM_ERR_INVALID_ARGUMENT);
-      if (b.type != 8 && !item.deleted &&
-          rm_match_tag(&body, 6, RM_TAG_LENGTH4) &&
-          rm_crdt_equal(item.parent, rm_crdt_of(parent))) {
-        if (rm_crdt_equal(item.id, rm_crdt_of(left))) found_left = true;
-        if (rm_crdt_equal(item.id, rm_crdt_of(right))) found_right = true;
-      }
+      if (rm_crdt_equal(node, rm_crdt_of(parent))) has_metadata = true;
     }
     r.offset = b.end;
   }
-  if (!found_parent || !found_left || !found_right)
-    return report(error, RM_ERR_ITEMS_NOT_FOUND);
-
-  RM_TRY(rm_edit_check_location(r.data, r.size, parent, left, right, nullptr,
-                                error));
+  RM_TRY(rm_edit_check_location(r.data, r.size, parent, left, right,
+                                has_metadata, error));
   rm_buf payload = {0}, block = {0};
   rm_write_line_item(&payload, stroke, rm_crdt_of(parent), rm_crdt_of(id),
                      rm_crdt_of(left), rm_crdt_of(right));
   rm_write_top_block(&block, 5, 2, 2, payload.bytes, payload.count);
   if (payload.failed) block.failed = true;
   rm_buf_free(&payload);
-  rm_status status = append_blocks(s, r.offset, &block, error);
+  status = append_blocks(s, r.offset, &block, error);
   rm_buf_free(&block);
   return status;
 }
@@ -674,13 +676,4 @@ rm_status rm_edit_delete_layer(rm_edit_session* s, rm_item_id node,
                                rm_item_id first, rm_error* error) {
   return rm_edit_result(
       error, change_layer(s, DELETE_LAYER, node, 0, nullptr, first, error));
-}
-
-void rm_edit_forget_previous(rm_edit_session* session) {
-  revision* previous = session->current->before;
-  if (!previous) return;
-  previous->after = nullptr;
-  session->current->before = nullptr;
-  free(previous->bytes);
-  free(previous);
 }

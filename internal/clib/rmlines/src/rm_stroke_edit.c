@@ -169,168 +169,146 @@ static rm_status piece(rm_buf* file, rm_block_header h, const line* l,
   return status;
 }
 
-static rm_status rework(rm_edit_session* s, rm_item_id id, rm_item_id fresh,
-                        size_t first, size_t count,
-                        const rm_edit_transform* transform, rm_error* error) {
-  if (!s) return RM_ERR_INVALID_ARGUMENT;
-  size_t size;
-  const uint8_t* data = rm_edit_bytes(s, &size);
-  rm_reader r = {.data = data, .size = size, .offset = RM_HEADER_LENGTH};
-  rm_block_header target = {0};
-  size_t deleted_at = 0;
-  line original = {0};
-  while (rm_reader_remaining(&r) >= 8) {
-    rm_block_header h;
-    RM_TRY(rm_read_block_header(&r, &h));
-    rm_reader body = r;
-    body.size = h.end;
-    if (h.type == 5) {
-      rm_item_preamble item;
-      RM_TRY(rm_parse_item_preamble(&body, &item));
-      if (rm_crdt_equal(item.id, rm_crdt_of(id))) {
-        if (target.end) return RM_ERR_UNVERIFIED;
-        deleted_at = body.offset - 4;
-        body.offset = h.body;
-        RM_TRY(decode_line(body, h, &original));
-        target = h;
-      }
-    }
-    r.offset = h.end;
+typedef struct replacement {
+  line original;
+  rm_block_header block;
+} replacement;
+
+/* Copy unselected blocks verbatim and tombstone each selected item in place.
+ * Its decoded line borrows the unmodified input until the transaction commits.
+ */
+static rm_status collect_lines(rm_reader* r, const rm_idmap* selected,
+                               replacement* targets, rm_buf* output) {
+  size_t copied = 0, found = 0;
+  while (rm_reader_remaining(r) >= 8) {
+    rm_block_header block;
+    RM_TRY(rm_read_block_header(r, &block));
+    rm_reader body = *r;
+    body.size = block.end;
+    r->offset = block.end;
+    if (block.type != 5) continue;
+    rm_item_preamble item;
+    RM_TRY(rm_parse_item_preamble(&body, &item));
+    uint64_t index;
+    if (!rm_idmap_get(selected, item.id, &index)) continue;
+    replacement* target = &targets[index];
+    if (target->block.end) return RM_ERR_UNVERIFIED;
+    size_t deleted_at = body.offset - 4;
+    body.offset = block.body;
+    RM_TRY(decode_line(body, block, &target->original));
+    target->block = block;
+    ++found;
+    rm_buf_append(output, r->data + copied, block.start - copied);
+    rm_write_u32(output, (uint32_t)(deleted_at - block.body + 4));
+    rm_buf_append(output, r->data + block.start + 4,
+                  deleted_at - block.start - 4);
+    rm_write_u32(output, 1);
+    copied = block.end;
   }
-  if (!target.end) return RM_ERR_ITEMS_NOT_FOUND;
-  /* Anchor every surviving piece between the original tombstone and the
-   * next scene item, including erasers and non-stroke children. */
-  RM_TRY(rm_edit_check_location(data, size, rm_item_id_of(original.item.parent),
-                                id, (rm_item_id){0}, &original.item.right,
-                                error));
-  size_t points = rm_reader_remaining(&original.points) / original.stride;
-  if (!transform && (first > points || count > points - first))
+  if (found != selected->count) return RM_ERR_ITEMS_NOT_FOUND;
+  rm_buf_append(output, r->data + copied, r->offset - copied);
+  return output->failed ? RM_ERR_OUT_OF_MEMORY : RM_OK;
+}
+
+static rm_status rework(rm_edit_session* session, const rm_item_id* ids,
+                        size_t count, rm_item_id fresh, size_t first,
+                        size_t removed, const rm_edit_transform* transform,
+                        rm_error* error) {
+  if (!session || (count && !ids) ||
+      (count && count - 1 > UINT64_MAX - fresh.counter))
     return RM_ERR_INVALID_ARGUMENT;
-  if (!transform && !count) return RM_OK;
-  size_t needed =
-      transform ? 1 : (size_t)(first != 0) + (first + count < points);
-  RM_TRY(rm_edit_check_ids(data, size, fresh, needed));
+  if (!count) return RM_OK;
+
+  rm_idmap selected = {0};
   rm_buf out = {0};
-  rm_buf_append(&out, data, target.start);
-  rm_write_u32(&out, (uint32_t)(deleted_at - target.body + 4));
-  rm_buf_append(&out, data + target.start + 4, deleted_at - target.start - 4);
-  rm_write_u32(&out, 1);
-  rm_buf_append(&out, data + target.end, r.offset - target.end);
-  rm_status status = RM_OK;
-  rm_crdt_id next = rm_crdt_of(fresh), left = original.item.id;
-  if (transform)
-    status = piece(&out, target, &original, next, left, 0, points, transform);
-  else {
-    if (first) {
-      status = piece(&out, target, &original, next, left, 0, first, nullptr);
-      left = next;
-      ++next.counter;
-    }
-    if (status == RM_OK && first + count < points)
-      status = piece(&out, target, &original, next, left, first + count, points,
-                     nullptr);
-  }
-  rm_buf_append(&out, data + r.offset, size - r.offset);
-  if (out.failed) status = RM_ERR_OUT_OF_MEMORY;
-  if (status == RM_OK) {
-    uint8_t* bytes = rm_buf_take(&out, &size);
-    status =
-        bytes ? rm_edit_commit(s, bytes, size, error) : RM_ERR_OUT_OF_MEMORY;
-  }
-  rm_buf_free(&out);
-  return status;
-}
-
-rm_status rm_edit_transform_stroke(rm_edit_session* s, rm_item_id stroke,
-                                   rm_item_id fresh,
-                                   rm_edit_transform transform,
-                                   rm_error* error) {
-  if (error) *error = (rm_error){0};
-  rm_status status = rework(s, stroke, fresh, 0, 0, &transform, error);
-  return rm_edit_result(error, status);
-}
-
-rm_status rm_edit_cut_stroke(rm_edit_session* s, rm_item_id stroke,
-                             rm_item_id fresh, size_t first, size_t count,
-                             rm_error* error) {
-  if (error) *error = (rm_error){0};
-  rm_status status = rework(s, stroke, fresh, first, count, nullptr, error);
-  return rm_edit_result(error, status);
-}
-
-/* Resolve every requested item on the immutable starting revision. */
-static rm_status check_selection(const uint8_t* data, size_t size,
-                                 const rm_item_id* ids, size_t count) {
-  rm_idmap wanted;
-  rm_idmap_init(&wanted);
-  rm_status status = RM_OK;
-  for (size_t i = 0; i < count; i++) {
+  replacement* targets = calloc(count, sizeof *targets);
+  rm_crdt_id* successors = calloc(count, sizeof *successors);
+  rm_status status = RM_ERR_OUT_OF_MEMORY;
+  if (!targets || !successors) goto done;
+  for (size_t i = 0; i < count; ++i) {
     rm_crdt_id id = rm_crdt_of(ids[i]);
-    if (rm_idmap_contains(&wanted, id)) {
+    if (rm_idmap_contains(&selected, id)) {
       status = RM_ERR_ITEMS_NOT_FOUND;
       goto done;
     }
-    if (!rm_idmap_set(&wanted, id, 1)) {
-      status = RM_ERR_OUT_OF_MEMORY;
+    if (!rm_idmap_set(&selected, id, i)) goto done;
+  }
+  size_t size;
+  const uint8_t* data = rm_edit_bytes(session, &size);
+  rm_reader r = {.data = data, .size = size, .offset = RM_HEADER_LENGTH};
+  status = collect_lines(&r, &selected, targets, &out);
+  if (status != RM_OK) goto done;
+  status = rm_edit_stroke_successors(data, size, &selected, successors, error);
+  if (status != RM_OK) goto done;
+  size_t needed = count;
+  if (!transform) {
+    const line* l = &targets[0].original;
+    size_t points = rm_reader_remaining(&l->points) / l->stride;
+    if (first > points || removed > points - first) {
+      status = RM_ERR_INVALID_ARGUMENT;
       goto done;
     }
+    if (!removed) goto done;
+    needed = (size_t)(first != 0) + (first + removed < points);
   }
-  size_t found = 0;
-  rm_reader r = {.data = data, .size = size, .offset = RM_HEADER_LENGTH};
-  while (rm_reader_remaining(&r) >= 8) {
-    rm_block_header h;
-    status = rm_read_block_header(&r, &h);
-    if (status != RM_OK) goto done;
-    if (h.type == 5) {
-      rm_reader body = r;
-      body.size = h.end;
-      rm_item_preamble it;
-      status = rm_parse_item_preamble(&body, &it);
-      if (status != RM_OK) goto done;
-      if (!it.deleted && rm_match_tag(&body, 6, RM_TAG_LENGTH4) &&
-          rm_idmap_take(&wanted, it.id, nullptr))
-        ++found;
+  status = rm_edit_check_ids(data, size, fresh, needed);
+  if (status != RM_OK) goto done;
+  rm_crdt_id next = rm_crdt_of(fresh);
+  for (size_t i = 0; i < count; ++i) {
+    line* l = &targets[i].original;
+    rm_block_header block = targets[i].block;
+    l->item.right = successors[i];
+    size_t points = rm_reader_remaining(&l->points) / l->stride;
+    rm_crdt_id left = l->item.id;
+    if (transform) {
+      status = piece(&out, block, l, next, left, 0, points, transform);
+      ++next.counter;
+    } else {
+      if (first) {
+        status = piece(&out, block, l, next, left, 0, first, nullptr);
+        left = next;
+        ++next.counter;
+      }
+      if (status == RM_OK && first + removed < points)
+        status =
+            piece(&out, block, l, next, left, first + removed, points, nullptr);
     }
-    r.offset = h.end;
+    if (status != RM_OK) goto done;
   }
-  if (found != count) status = RM_ERR_ITEMS_NOT_FOUND;
+  rm_buf_append(&out, data + r.offset, size - r.offset);
+  uint8_t* bytes = rm_buf_take(&out, &size);
+  status = bytes ? rm_edit_commit(session, bytes, size, error)
+                 : RM_ERR_OUT_OF_MEMORY;
 done:
-  rm_idmap_free(&wanted);
+  rm_idmap_free(&selected);
+  rm_buf_free(&out);
+  free(targets);
+  free(successors);
   return status;
 }
+
+rm_status rm_edit_transform_stroke(rm_edit_session* session, rm_item_id stroke,
+                                   rm_item_id fresh,
+                                   rm_edit_transform transform,
+                                   rm_error* error) {
+  return rm_edit_transform_strokes(session, &stroke, 1, fresh, transform,
+                                   error);
+}
+
 rm_status rm_edit_transform_strokes(rm_edit_session* session,
                                     const rm_item_id* ids, size_t count,
                                     rm_item_id fresh,
                                     rm_edit_transform transform,
                                     rm_error* error) {
-  rm_status status = RM_OK;
   if (error) *error = (rm_error){0};
-  if (!session || (!ids && count) ||
-      (count && count - 1 > UINT64_MAX - fresh.counter))
-    status = RM_ERR_INVALID_ARGUMENT;
-  if (status == RM_OK && count == 1)
-    return rm_edit_transform_stroke(session, ids[0], fresh, transform, error);
-  if (status == RM_OK && count) {
-    size_t size;
-    const uint8_t* bytes = rm_edit_bytes(session, &size);
-    rm_edit_session* draft = nullptr;
-    status = check_selection(bytes, size, ids, count);
-    if (status == RM_OK) status = rm_edit_check_ids(bytes, size, fresh, count);
-    if (status == RM_OK) status = rm_edit_open(bytes, size, &draft, error);
-    for (size_t i = 0; status == RM_OK && i < count; ++i, ++fresh.counter) {
-      status = rework(draft, ids[i], fresh, 0, 0, &transform, error);
-      if (status == RM_OK) rm_edit_forget_previous(draft);
-    }
-    if (status == RM_OK) {
-      bytes = rm_edit_bytes(draft, &size);
-      uint8_t* copy = malloc(size);
-      if (copy) {
-        memcpy(copy, bytes, size);
-        status = rm_edit_commit(session, copy, size, error);
-      } else
-        status = RM_ERR_OUT_OF_MEMORY;
-    }
-    rm_edit_close(draft);
-  }
-  return rm_edit_result(error, status);
+  return rm_edit_result(
+      error, rework(session, ids, count, fresh, 0, 0, &transform, error));
+}
+
+rm_status rm_edit_cut_stroke(rm_edit_session* session, rm_item_id stroke,
+                             rm_item_id fresh, size_t first, size_t count,
+                             rm_error* error) {
+  if (error) *error = (rm_error){0};
+  return rm_edit_result(
+      error, rework(session, &stroke, 1, fresh, first, count, nullptr, error));
 }

@@ -121,4 +121,10 @@ void rmd_put16(uint8_t* p, uint16_t x);
 
 /* Writes x into p as a little-endian 32-bit integer. */
 void rmd_put32(uint8_t* p, uint32_t x);
+/* Bytes already used by entries, plus the pending directory and end record. */
+static inline bool rmd_zip32_fits(uint64_t body, uint64_t directory) {
+  return body <= UINT32_MAX && directory <= UINT32_MAX &&
+         body + directory + 22 <= UINT32_MAX;
+}
+
 #endif

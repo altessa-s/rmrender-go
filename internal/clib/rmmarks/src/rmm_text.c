@@ -414,7 +414,12 @@ rmm_status rmm_text_blocks(const rmm_marked_passage* passages, size_t count,
       for (size_t j = 0; j < result->count; j += 1) {
         rmm_page_box b = blocks[j];
         double distance = fmax(grown.y0 - b.y1, b.y0 - grown.y1);
-        if (distance < gap && grown.x0 < b.x1 && b.x0 < grown.x1) {
+        /* A zero-height passage has no gap of its own, so a block it
+         * touches at that height is an overlap, not a miss. Without this
+         * the same two passages group differently when their order is
+         * reversed. Positive heights keep the strict gap test. */
+        bool meets = distance < gap || (gap == 0 && distance == 0);
+        if (meets && grown.x0 < b.x1 && b.x0 < grown.x1) {
           grown = rmm_box_union(grown, b);
           joining = true;
         } else

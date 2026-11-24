@@ -3317,7 +3317,7 @@ rm_status rm_text_check_ids(rm_reader root, rm_item_id first, size_t count) {
 
 rm_status rm_edit_check_location(const uint8_t* data, size_t size,
                                  rm_item_id parent, rm_item_id left,
-                                 rm_item_id right, rm_crdt_id* successor,
+                                 rm_item_id right, bool has_metadata,
                                  rm_error* error) {
   parse_ctx ctx;
   RM_TRY(read_blocks(data, size, &ctx, error));
@@ -3335,8 +3335,16 @@ rm_status rm_edit_check_location(const uint8_t* data, size_t size,
   }
   bool head = rm_crdt_equal(rm_crdt_of(left), RM_CRDT_NONE);
   bool tail = rm_crdt_equal(rm_crdt_of(right), RM_CRDT_NONE);
-  if (!successor && head && tail) {
-    status = RM_OK;
+  rm_crdt_id node = rm_crdt_of(parent);
+  bool exists = has_metadata || rm_idmap_contains(&tree.placed_by, node);
+  for (size_t i = 0; !exists && i < ctx.items.count; i++) {
+    const scene_item* item = &items[i];
+    exists = item->kind == ITEM_GROUP && !item->deleted &&
+             rm_crdt_equal(item->group, node) &&
+             tree_links(&tree, item->parent, node);
+  }
+  if (!exists || (head && tail)) {
+    status = exists ? RM_OK : RM_ERR_ITEMS_NOT_FOUND;
     goto done;
   }
   for (size_t i = 0; i < ctx.items.count; i++) {
@@ -3358,19 +3366,71 @@ rm_status rm_edit_check_location(const uint8_t* data, size_t size,
     if (rm_crdt_equal(items[ordered[i]].id, rm_crdt_of(left))) l = i;
     if (rm_crdt_equal(items[ordered[i]].id, rm_crdt_of(right))) r = i;
   }
-  if (successor) {
-    status = l < n ? RM_OK : RM_ERR_ITEMS_NOT_FOUND;
-    *successor = l < n && l + 1 < n ? items[ordered[l + 1]].id : RM_CRDT_NONE;
-  } else {
-    if ((!head && l == n) || (!tail && r == n))
-      status = RM_ERR_ITEMS_NOT_FOUND;
-    else
-      status = head || tail || l < r ? RM_OK : RM_ERR_INVALID_ARGUMENT;
-  }
+  if ((!head && l == n) || (!tail && r == n))
+    status = RM_ERR_ITEMS_NOT_FOUND;
+  else
+    status = head || tail || l < r ? RM_OK : RM_ERR_INVALID_ARGUMENT;
   free(ordered);
 done:
   tree_state_free(&tree);
   rm_vec_free(&indices);
+  ctx_free(&ctx);
+  rm_arena_destroy(ctx.arena);
+  fail_with(error, status, 0, nullptr);
+  return status;
+}
+
+/* Resolve neighbours on one immutable revision, ordering each affected parent
+ * once. Include tombstones and erasers as successors to preserve drawing order.
+ */
+rm_status rm_edit_stroke_successors(const uint8_t* data, size_t size,
+                                    const rm_idmap* selected,
+                                    rm_crdt_id* successors, rm_error* error) {
+  parse_ctx ctx;
+  RM_TRY(read_blocks(data, size, &ctx, error));
+  tree_state tree;
+  rm_grouping children = {0};
+  rm_idmap parents = {0};
+  const scene_item* items = ctx.items.data;
+  scene_key_ctx keys = {.items = items};
+  rm_status status = RM_ERR_OUT_OF_MEMORY;
+  if (!tree_state_build(&ctx, &tree) ||
+      (tree.removed.count && !removed_subtrees(&ctx, &tree)) ||
+      !rm_grouping_build(&children, ctx.items.count, scene_parent_key, &keys))
+    goto done;
+  for (size_t i = 0; i < ctx.items.count; ++i) {
+    const scene_item* item = &items[i];
+    if (item->kind == ITEM_STROKE && !item->deleted &&
+        rm_idmap_contains(selected, item->id) &&
+        !rm_idmap_contains(&tree.removed, item->parent) &&
+        !rm_idmap_set(&parents, item->parent, 1))
+      goto done;
+  }
+  size_t cursor = 0, found = 0;
+  rm_crdt_id parent;
+  uint64_t unused;
+  while (rm_idmap_next(&parents, &cursor, &parent, &unused)) {
+    const uint32_t* members;
+    size_t n;
+    if (!rm_grouping_find(&children, parent, &members, &n)) continue;
+    uint32_t* order = chain_order(members, n, items, &n);
+    if (!order) goto done;
+    for (size_t j = 0; j < n; ++j) {
+      const scene_item* item = &items[order[j]];
+      uint64_t index;
+      if (item->kind == ITEM_STROKE && !item->deleted &&
+          rm_idmap_get(selected, item->id, &index)) {
+        successors[index] = j + 1 < n ? items[order[j + 1]].id : RM_CRDT_NONE;
+        ++found;
+      }
+    }
+    free(order);
+  }
+  status = found == selected->count ? RM_OK : RM_ERR_ITEMS_NOT_FOUND;
+done:
+  rm_grouping_free(&children);
+  rm_idmap_free(&parents);
+  tree_state_free(&tree);
   ctx_free(&ctx);
   rm_arena_destroy(ctx.arena);
   fail_with(error, status, 0, nullptr);

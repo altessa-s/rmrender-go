@@ -144,14 +144,16 @@ rmd_status rmd_writer_open(const char* path, rmd_compression compression,
 /* Validates name, grows the record array if needed, and fills *out with
  * a new record positioned at the writer's current offset; does not write
  * anything yet. */
-static rmd_status prepare(rmd_writer* w, rmd_str name, write_record* out,
+static rmd_status prepare(rmd_writer* w, rmd_str name, uint64_t payload_size,
+                          write_record* out,
                           rmd_error* e) {
   if (!w) return RMD_FAIL(e, RMD_ERR_INVALID_ARGUMENT, nullptr);
   if (w->finished) return RMD_FAIL(e, RMD_ERR_ARCHIVE_FINISHED, nullptr);
   rmd_status status = rmd_validate_name(name, w->layout, e);
   if (status != RMD_OK) return status;
-  if (w->count == UINT16_MAX || w->offset > UINT32_MAX ||
-      w->directory_size + 46 + name.length > UINT32_MAX)
+  if (w->count == UINT16_MAX ||
+      !rmd_zip32_fits(w->offset + 30 + name.length + payload_size,
+                      w->directory_size + 46 + name.length))
     return RMD_FAIL(e, RMD_ERR_ARCHIVE_TOO_LARGE, nullptr);
   if (w->count == w->capacity) {
     size_t n = w->capacity ? w->capacity * 2 : 16;
@@ -225,7 +227,8 @@ rmd_status rmd_writer_add(rmd_writer* w, rmd_file file,
     if (status != RMD_OK) return RMD_FAIL(e, status, nullptr);
   }
   write_record r = {0};
-  status = prepare(w, file.name, &r, e);
+  size_t payload_size = compressed.bytes ? compressed.size : file.data.size;
+  status = prepare(w, file.name, payload_size, &r, e);
   if (status != RMD_OK) {
     rmd_buffer_free(&compressed);
     return status;
@@ -266,7 +269,7 @@ rmd_status rmd_writer_add_file(rmd_writer* w, rmd_str name, const char* path,
     return RMD_FAIL(e, RMD_ERR_OUT_OF_MEMORY, nullptr);
   }
   write_record r = {0};
-  status = prepare(w, name, &r, e);
+  status = prepare(w, name, 0, &r, e);
   if (status != RMD_OK) {
     free(chunk);
     fclose(source);
@@ -286,6 +289,10 @@ rmd_status rmd_writer_add_file(rmd_writer* w, rmd_str name, const char* path,
     if (size > UINT32_MAX) {
       status =
           rmd_fail(e, RMD_ERR_FILE_TOO_LARGE, name, size, UINT32_MAX, nullptr);
+      break;
+    }
+    if (!rmd_zip32_fits(w->offset + n, w->directory_size + 46 + name.length)) {
+      status = RMD_FAIL(e, RMD_ERR_ARCHIVE_TOO_LARGE, nullptr);
       break;
     }
     crc = rmd_crc32(crc, (rmd_bytes){chunk, n});
@@ -320,8 +327,8 @@ rmd_status rmd_writer_finish(rmd_writer* w, rmd_error* e) {
   if (!w) return RMD_FAIL(e, RMD_ERR_INVALID_ARGUMENT, nullptr);
   if (w->finished) return RMD_FAIL(e, RMD_ERR_ARCHIVE_FINISHED, nullptr);
   if (!w->count) return RMD_FAIL(e, RMD_ERR_EMPTY_ARCHIVE, nullptr);
-  if (w->offset + w->directory_size + 22 > UINT32_MAX)
-    return RMD_FAIL(e, RMD_ERR_ARCHIVE_TOO_LARGE, nullptr);
+  /* Every completed entry reserved its share of the central directory. */
+  assert(w->offset + w->directory_size + 22 <= UINT32_MAX);
   w->finished = true;
   uint32_t offset = (uint32_t)w->offset;
   rmd_status status = RMD_OK;
