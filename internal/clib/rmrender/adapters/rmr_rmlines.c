@@ -413,10 +413,12 @@ rmr_status rmr_lines_plan_with_raster(const rm_stroke* strokes, size_t count,
         draws[i].path = (rmr_path_view){0};
       }
 
+    /* Erasers are in stroke order and only affect earlier ink. */
+    size_t first = 0;
     for (size_t i = 0; i < count && status == RMR_OK; i++) {
       if (!draws[i].path.count) continue;
-      for (size_t k = 0; k < erase_count; k++) {
-        if (erasers[k].position <= i) continue;
+      while (first < erase_count && erasers[first].position <= i) first++;
+      for (size_t k = first; k < erase_count; k++) {
         if (work++ == l.maximum_elements) {
           status = error(e, RMR_ERR_LIMIT, i, "eraser intersection work limit");
           break;
@@ -443,12 +445,14 @@ rmr_status rmr_lines_plan_with_raster(const rm_stroke* strokes, size_t count,
         else {
           used_bytes += reference_count * sizeof *cuts;
           size_t at = 0;
+          first = 0;
           for (size_t i = 0; i < count; i++)
             if (draws[i].eraser_count) {
               draws[i].erasers = cuts + at;
-              for (size_t k = 0; k < erase_count; k++)
-                if (erasers[k].position > i &&
-                    intersects(reaches[i], erasers[k].bounds)) {
+              while (first < erase_count && erasers[first].position <= i)
+                first++;
+              for (size_t k = first; k < erase_count; k++)
+                if (intersects(reaches[i], erasers[k].bounds)) {
                   rmr_path p = paths[erasers[k].position];
                   cuts[at++] = (rmr_path_view){p.elements, p.count};
                 }

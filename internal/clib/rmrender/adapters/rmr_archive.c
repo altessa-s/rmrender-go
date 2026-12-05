@@ -2,7 +2,7 @@
  * Use of this source code is governed by an MIT-style license that can be
  * found in the LICENSE file. */
 
-#include <rmlines/parser.h>
+#include <rmlines/rmlines.h>
 #include <rmrender/archive.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -219,12 +219,17 @@ rmr_status rmr_archive_document_create(const rmd_archive* archive,
 
   size_t listed = rmr_document_layout_count(d->layout),
          deleted = rmr_document_layout_deleted_count(d->layout);
-  if (found > l.maximum_draws || listed > l.maximum_draws - found) {
+  if (listed > l.maximum_draws) {
     status = fail(e, RMR_ERR_LIMIT, "page count limit");
     goto done;
   }
 
-  size_t capacity = listed + found;
+  bool recover_files = recover || (!listed && !deleted);
+  /* A blob for a listed page occupies the same slot as its metadata. */
+  size_t extra = recover_files ? found : 0;
+  if (extra > l.maximum_draws - listed) extra = l.maximum_draws - listed;
+  size_t capacity = listed + extra;
+  if (!recover_files) strings = 0;
   size_t available =
       l.maximum_plan_bytes - base_bytes - rmr_document_layout_bytes(d->layout);
   if (capacity > available / (sizeof *d->pages + sizeof *d->files) ||
@@ -267,18 +272,17 @@ rmr_status rmr_archive_document_create(const rmd_archive* archive,
       goto done;
     }
     d->files[d->count++] = match ? match->last : SIZE_MAX;
+    if (match) match->taken = true;
   }
 
   size_t at = 0;
-  if ((recover || (!listed && !deleted)) && found) {
+  if (recover_files && found) {
     if (!charge(sorting(found), l.maximum_elements, &work)) {
       status = fail(e, RMR_ERR_LIMIT, "page recovery work limit");
       goto done;
     }
-    for (size_t i = 0; i < listed + deleted; i++) {
-      const char* page =
-          i < listed ? d->pages[i].id
-                     : rmr_document_layout_deleted(d->layout, i - listed);
+    for (size_t i = 0; i < deleted; i++) {
+      const char* page = rmr_document_layout_deleted(d->layout, i);
       page_file* taken = nullptr;
       if (!run(files, found, page, l.maximum_elements, &work, &taken)) {
         status = fail(e, RMR_ERR_LIMIT, "page recovery work limit");
@@ -292,6 +296,10 @@ rmr_status rmr_archive_document_create(const rmd_archive* archive,
     for (size_t i = 0; i < found; i++) {
       const page_file* f = named[i];
       if (files[f->run].taken) continue;
+      if (d->count == capacity) {
+        status = fail(e, RMR_ERR_LIMIT, "page count limit");
+        goto done;
+      }
       char* name = d->strings + at;
       memcpy(name, f->base.bytes, f->base.length);
       name[f->base.length] = 0;
@@ -359,12 +367,17 @@ static rmr_status parse(const rmr_archive_document* d, size_t i,
   rm_page* page = nullptr;
   rm_error parse_error = {0};
   rm_status status = rm_parse_page(bytes, size, &page, &parse_error);
-  if (status != RM_OK)
-    return fail(e,
-                status == RM_ERR_OUT_OF_MEMORY         ? RMR_ERR_OUT_OF_MEMORY
-                : status == RM_ERR_UNSUPPORTED_VERSION ? RMR_ERR_UNSUPPORTED
-                                                       : RMR_ERR_BACKEND,
-                "RMLines could not parse archive page");
+  if (status != RM_OK) {
+    rmr_status reason = RMR_ERR_BACKEND;
+    if (status == RM_ERR_OUT_OF_MEMORY) reason = RMR_ERR_OUT_OF_MEMORY;
+    if (status == RM_ERR_UNSUPPORTED_VERSION) reason = RMR_ERR_UNSUPPORTED;
+#if RMLINES_VERSION_MAJOR > 1 || RMLINES_VERSION_MINOR >= 2
+    /* RMLines 1.2 also checks the reader version of individual blocks. */
+    if (status == RM_ERR_UNSUPPORTED_BLOCK_VERSION)
+      reason = RMR_ERR_UNSUPPORTED;
+#endif
+    return fail(e, reason, "RMLines could not parse archive page");
+  }
 
   status = rm_page_set_template(page, d->pages[i].template_name);
   if (status != RM_OK) {

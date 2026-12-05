@@ -1,6 +1,6 @@
-github.com/altessa-s/rmdoc-go v1.1.2 h1:1qBed3DUfjaRlZyqZcCiY2xt5Nc3mWVNbi3XpkywPCk=
-github.com/altessa-s/rmdoc-go v1.1.2/go.mod h1:g/8YBALvTkPelp6lgnv5+rZvCd4FCFjTHPpfvZl3C1s=
-github.com/altessa-s/rmlines-go v1.2.0 h1:o1tKk3yAAieBKloqZHQksipoRmYIrReTO/Z/S9DtqTE=
-github.com/altessa-s/rmlines-go v1.2.0/go.mod h1:P3mBD/5/LosB/uendofvLl1NhmCzN0Wfh+i/iXJuMFQ=
-github.com/altessa-s/rmmarks-go v1.1.1 h1:wcWnqnQnzTAZ+AYMD2Z3v2674M9FQCsB4vDQ+ylVwtM=
-github.com/altessa-s/rmmarks-go v1.1.1/go.mod h1:oM1fe2hy1aypFY0cczK0BKvOD58u71iOtQyml9MLWIU=
+github.com/altessa-s/rmdoc-go v1.2.0 h1:/+ZggcFPePnbJgNDGtAT5tXeIhgM4NnigqqRYB63fUE=
+github.com/altessa-s/rmdoc-go v1.2.0/go.mod h1:g/8YBALvTkPelp6lgnv5+rZvCd4FCFjTHPpfvZl3C1s=
+github.com/altessa-s/rmlines-go v1.2.1 h1:szTjYrxH83f6jwodjlSgByRTYCCPVOy14nlLHrX7A7Y=
+github.com/altessa-s/rmlines-go v1.2.1/go.mod h1:P3mBD/5/LosB/uendofvLl1NhmCzN0Wfh+i/iXJuMFQ=
+github.com/altessa-s/rmmarks-go v1.1.2 h1:cAYTs2bI2lvIlg3dL1gBRAtynziTOkrmw5sSOdQo2jg=
+github.com/altessa-s/rmmarks-go v1.1.2/go.mod h1:oM1fe2hy1aypFY0cczK0BKvOD58u71iOtQyml9MLWIU=

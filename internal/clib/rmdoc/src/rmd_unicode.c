@@ -154,6 +154,14 @@ rmd_status rmd_validate_name(rmd_str s, rmd_layout layout, rmd_error* e) {
   if (layout != RMD_DEVICE && layout != RMD_PACKAGE)
     return RMD_FAIL(e, RMD_ERR_INVALID_ARGUMENT, "unknown layout");
   bool valid = s.bytes && s.length && s.length <= UINT16_MAX;
+
+  /* Even a drive-relative path can resolve outside the destination. */
+  if (valid && s.length >= 2 && s.bytes[1] == ':') {
+    char drive = s.bytes[0];
+    if ((drive >= 'A' && drive <= 'Z') || (drive >= 'a' && drive <= 'z'))
+      valid = false;
+  }
+
   size_t components = 0, start = 0;
   if (valid)
     for (size_t at = 0; at <= s.length; at++) {

@@ -22,6 +22,9 @@ void rmm_arena_destroy(rmm_arena* arena);
  * not zeroed. Returns nullptr if arena is null or allocation fails. */
 void* rmm_arena_alloc(rmm_arena* arena, size_t size);
 
+/* Allocates an uninitialized array, checking the product for overflow. */
+void* rmm_arena_array(rmm_arena* arena, size_t count, size_t size);
+
 /* Allocates count * size zeroed bytes from arena. Returns nullptr if the
  * product overflows size_t or allocation fails. */
 void* rmm_arena_calloc(rmm_arena* arena, size_t count, size_t size);

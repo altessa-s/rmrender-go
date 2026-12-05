@@ -6,6 +6,8 @@
 #include <rmrender/rmlines.h>
 #include <stdio.h>
 
+#include "../src/rmr_utf8.h"
+
 /* Fill *e (if given) with status and message, and return status. */
 static rmr_status fail(rmr_error* e, rmr_status status, const char* message) {
   if (e) {
@@ -18,35 +20,6 @@ static rmr_status fail(rmr_error* e, rmr_status status, const char* message) {
 /* True if n is finite and within [-maximum, maximum]. */
 static bool valid(double n, double maximum) {
   return isfinite(n) && fabs(n) <= maximum;
-}
-
-/* Decode one scalar, rejecting overlong encodings, surrogates and truncated
- * UTF-8. */
-static bool scalar(rm_str text, size_t* at, size_t* units) {
-  unsigned c = (unsigned char)text.bytes[(*at)++];
-  if (c < 128) {
-    *units = 1;
-    return true;
-  }
-  unsigned count = c >= 0xc2 && c <= 0xdf   ? 1
-                   : c >= 0xe0 && c <= 0xef ? 2
-                   : c >= 0xf0 && c <= 0xf4 ? 3
-                                            : 0;
-  if (!count || count > text.length - *at) return false;
-
-  unsigned value = c & (0x7fu >> count);
-  for (unsigned j = 0; j < count; j++) {
-    unsigned b = (unsigned char)text.bytes[(*at)++];
-    if ((b & 0xc0) != 0x80) return false;
-    value = (value << 6) | (b & 63);
-  }
-
-  if ((count == 1 && value < 128) || (count == 2 && value < 2048) ||
-      (count == 3 && value < 65536) || value > 0x10ffff ||
-      (value >= 0xd800 && value <= 0xdfff))
-    return false;
-  *units = value >= 65536 ? 2 : 1;
-  return true;
 }
 
 /* Validate point against maximum and, if valid, write it to *out. */
@@ -112,9 +85,10 @@ rmr_status rmr_lines_anchor_pen(const rmr_anchor_layout* layout,
   size_t at = 0, count = 0, utf16 = 0, index = 0, edge_line = 0;
   bool end = false;
   while (at < p->text.length) {
-    size_t units;
-    if (!scalar(p->text, &at, &units))
+    uint32_t scalar;
+    if (!rmr_utf8_scalar(p->text.bytes, p->text.length, &at, &scalar))
       return fail(error, RMR_ERR_INVALID_ARGUMENT, "invalid paragraph UTF-8");
+    size_t units = scalar >= 0x10000 ? 2 : 1;
     /* Ranges may not split a surrogate pair. Visit sorted endpoints once. */
     while (edge_line < p->line_count) {
       const rmr_anchor_line* line = &p->lines[edge_line];
