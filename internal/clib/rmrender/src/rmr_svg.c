@@ -531,6 +531,10 @@ static rmr_status pdf(writer* w, const rmr_draw* d) {
       height > w->limits.maximum_bitmap_side)
     return RMR_ERR_LIMIT;
 
+  /* Even a tightly packed provider bitmap needs four bytes per pixel. */
+  if ((size_t)width > w->limits.maximum_bitmap_bytes / (size_t)height / 4)
+    return RMR_ERR_LIMIT;
+
   rmr_sheet raster = {
       width,
       height,
@@ -551,6 +555,10 @@ static rmr_status pdf(writer* w, const rmr_draw* d) {
       (!bitmap.pixels || bitmap.width != (size_t)width ||
        bitmap.height != (size_t)height || bitmap.stride < bitmap.width * 4))
     s = RMR_ERR_BACKEND;
+
+  if (s == RMR_OK &&
+      bitmap.stride > w->limits.maximum_bitmap_bytes / bitmap.height)
+    s = RMR_ERR_LIMIT;
 
   rmr_buffer encoded = {0};
   if (s == RMR_OK) s = raster_png(&bitmap, &encoded);
@@ -576,22 +584,6 @@ static rmr_status pdf(writer* w, const rmr_draw* d) {
   return s;
 }
 
-/* Checks provider glyph outlines against the plan limits. */
-static bool outline_valid(rmr_path_view p, const rmr_limits* l) {
-  if ((!p.elements && p.count) || p.count > l->maximum_elements) return false;
-  for (size_t i = 0; i < p.count; i++) {
-    const rmr_element* v = &p.elements[i];
-    if (v->kind > RMR_CLOSE ||
-        (v->kind != RMR_CLOSE &&
-         !rmr_point_valid(v->end, l->maximum_coordinate)) ||
-        (v->kind == RMR_CURVE &&
-         (!rmr_point_valid(v->control1, l->maximum_coordinate) ||
-          !rmr_point_valid(v->control2, l->maximum_coordinate))))
-      return false;
-  }
-  return true;
-}
-
 /* Writes a TEXT command as its provider glyph outlines, labelled with the
  * original string for assistive technology. */
 static rmr_status glyphs(writer* w, const rmr_draw* d) {
@@ -601,7 +593,8 @@ static rmr_status glyphs(writer* w, const rmr_draw* d) {
   if (s != RMR_OK) return s;
 
   rmr_path_view view = {outline.elements, outline.count};
-  if (!outline_valid(view, &w->limits)) {
+  if (view.count > w->limits.maximum_elements ||
+      rmr_validate_path(view, w->limits, 0, nullptr) != RMR_OK) {
     rmr_path_free(&outline);
     return RMR_ERR_BACKEND;
   }

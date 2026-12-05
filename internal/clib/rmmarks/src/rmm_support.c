@@ -104,11 +104,17 @@ void* rmm_arena_alloc(rmm_arena* arena, size_t size) {
   return result;
 }
 
-void* rmm_arena_calloc(rmm_arena* arena, size_t count, size_t size) {
+void* rmm_arena_array(rmm_arena* arena, size_t count, size_t size) {
   if (count != 0 && size > SIZE_MAX / count) return nullptr;
-  size_t total = count * size;
-  void* result = rmm_arena_alloc(arena, total);
-  if (result != nullptr) memset(result, 0, total == 0 ? 1 : total);
+  return rmm_arena_alloc(arena, count * size);
+}
+
+void* rmm_arena_calloc(rmm_arena* arena, size_t count, size_t size) {
+  void* result = rmm_arena_array(arena, count, size);
+  if (result != nullptr) {
+    size_t total = count * size;
+    memset(result, 0, total == 0 ? 1 : total);
+  }
   return result;
 }
 

@@ -276,30 +276,24 @@ done:
   return status;
 }
 
-rmd_status rmd_contents(const rmd_reader* r, size_t i, rmd_buffer* out,
-                        rmd_error* e) {
+/* Stored bytes live in the reader. Only inflation needs temporary storage. */
+static rmd_status contents(const rmd_reader* r, size_t i, rmd_bytes* out,
+                           rmd_buffer* inflated, rmd_error* e) {
   const rmd_entry* entry = &r->entries[i];
-  rmd_bytes input = {r->data.bytes + r->locations[i].payload,
-                     entry->compressed_size};
-  rmd_buffer b = {0};
-  rmd_status status = RMD_OK;
-  if (entry->method == 8)
-    status = rmd_inflate(input, entry->uncompressed_size, &b);
-  else {
-    b.bytes = rmd_alloc(input.size);
-    if (!b.bytes)
-      status = RMD_ERR_OUT_OF_MEMORY;
-    else {
-      if (input.size) memcpy(b.bytes, input.bytes, input.size);
-      b.size = input.size;
-    }
+  rmd_bytes data = {r->data.bytes + r->locations[i].payload,
+                    entry->compressed_size};
+  if (entry->method == RMD_DEFLATE) {
+    rmd_status status = rmd_inflate(data, entry->uncompressed_size, inflated);
+    if (status != RMD_OK)
+      return rmd_fail(e, status, entry->name, 0, 0, nullptr);
+    data = (rmd_bytes){inflated->bytes, inflated->size};
   }
-  if (status != RMD_OK) return rmd_fail(e, status, entry->name, 0, 0, nullptr);
-  if (rmd_crc32(0, (rmd_bytes){b.bytes, b.size}) != entry->crc32) {
-    rmd_buffer_free(&b);
+
+  if (rmd_crc32(0, data) != entry->crc32) {
+    rmd_buffer_free(inflated);
     return rmd_fail(e, RMD_ERR_CHECKSUM_MISMATCH, entry->name, 0, 0, nullptr);
   }
-  *out = b;
+  *out = data;
   return RMD_OK;
 }
 
@@ -314,10 +308,10 @@ rmd_status rmd_reader_foreach(const rmd_reader* r, rmd_select_fn select,
   for (size_t i = 0; i < r->count; i++)
     if (chosen[i]) {
       rmd_buffer b = {0};
-      status = rmd_contents(r, i, &b, e);
+      rmd_bytes data = {0};
+      status = contents(r, i, &data, &b, e);
       if (status != RMD_OK) break;
-      rmd_status callback =
-          body(body_context, &r->entries[i], (rmd_bytes){b.bytes, b.size});
+      rmd_status callback = body(body_context, &r->entries[i], data);
       rmd_buffer_free(&b);
       if (callback != RMD_OK) {
         status = rmd_fail(e, RMD_ERR_CALLBACK, r->entries[i].name, 0, 0,
@@ -345,9 +339,19 @@ rmd_status rmd_reader_unpack(const rmd_reader* r, rmd_select_fn select,
   for (size_t i = 0; i < r->count; i++)
     if (chosen[i]) {
       rmd_buffer b = {0};
-      status = rmd_contents(r, i, &b, e);
+      rmd_bytes data = {0};
+      status = contents(r, i, &data, &b, e);
       if (status != RMD_OK) break;
       rmd_str name = r->entries[i].name;
+      if (r->entries[i].method == RMD_STORE) {
+        b.bytes = rmd_alloc(data.size);
+        if (!b.bytes) {
+          status = rmd_fail(e, RMD_ERR_OUT_OF_MEMORY, name, 0, 0, nullptr);
+          break;
+        }
+        if (data.size) memcpy(b.bytes, data.bytes, data.size);
+        b.size = data.size;
+      }
       char* copy = rmd_alloc(name.length + 1);
       if (!copy) {
         rmd_buffer_free(&b);

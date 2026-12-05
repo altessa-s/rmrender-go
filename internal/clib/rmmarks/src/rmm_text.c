@@ -90,8 +90,25 @@ static double overlap(double a, double b, double c, double d) {
  * vertical middle. */
 static bool covers(rmm_page_box band, rmm_page_box line) {
   double middle = (line.y0 + line.y1) / 2;
-  double slack = (line.y1 - line.y0) * RMM_PAST_THE_MIDDLE;
+  double height = line.y1 - line.y0;
+  /* The union of finite pieces can span more than DBL_MAX. Its five
+   * percent tolerance still fits. */
+  double slack = isinf(height)
+                     ? (line.y1 * .5 - line.y0 * .5) * (2 * RMM_PAST_THE_MIDDLE)
+                     : height * RMM_PAST_THE_MIDDLE;
   return band.y0 - slack <= middle && middle <= band.y1 + slack;
+}
+
+static bool covers_whole_width(rmm_page_box band, rmm_page_box line) {
+  double width = line.x1 - line.x0;
+  double shared = overlap(band.x0, band.x1, line.x0, line.x1);
+  if (isinf(width)) {
+    /* The intersection fits inside the validated band. Scale both
+     * lengths equally to retain the coverage ratio. */
+    width = line.x1 * .5 - line.x0 * .5;
+    shared *= .5;
+  }
+  return width > 0 && shared / width >= RMM_WHOLE_LINE;
 }
 
 /* True if b horizontally overlaps at least RMM_LEAST_WIDTH of p's width,
@@ -114,27 +131,24 @@ static bool touched(rmm_page_box b, rmm_page_box p) {
  * Two identical words in different places are two different passages. */
 static rmm_status select_text(rmm_arena* arena, rmm_page_box band,
                               const rmm_line* lines, size_t count, size_t total,
-                              selection* out) {
+                              const rmm_page_box* spans, selection* out) {
   *out = (selection){0};
   if (!total) return RMM_OK;
-  identity* selected = rmm_arena_calloc(arena, total, sizeof *selected);
-  if (!selected) return RMM_ERR_OUT_OF_MEMORY;
+  identity* selected = nullptr;
   size_t used = 0, bytes = 0;
   rmm_page_box place = {0};
   uint64_t hash = UINT64_C(0xcbf29ce484222325);
   for (size_t i = 0; i < count; i += 1) {
     rmm_line line = lines[i];
     if (!line.count) continue;
-    rmm_page_box bounds = span(line);
+    rmm_page_box bounds = spans ? spans[i] : span(line);
     if (!covers(band, bounds)) continue;
-    double width = bounds.x1 - bounds.x0;
-    bool whole =
-        width > 0 && overlap(band.x0, band.x1, bounds.x0, bounds.x1) / width >=
-                         RMM_WHOLE_LINE;
+    bool whole = covers_whole_width(band, bounds);
     bool half = false;
-    if (!whole)
-      for (size_t j = 0; j < line.count; j += 1)
-        half |= half_covered(band, line.pieces[j].box);
+    if (!whole) {
+      for (size_t j = 0; j < line.count && !half; j += 1)
+        half = half_covered(band, line.pieces[j].box);
+    }
     for (size_t j = 0; j < line.count; j += 1) {
       rmm_placed_text p = line.pieces[j];
       if (!whole && !(half ? half_covered(band, p.box) : touched(band, p.box)))
@@ -143,6 +157,10 @@ static rmm_status select_text(rmm_arena* arena, rmm_page_box band,
           (used && bytes + p.text.length == SIZE_MAX))
         return RMM_ERR_OUT_OF_MEMORY;
       bytes += p.text.length + (used ? 1u : 0u);
+      if (!selected) {
+        selected = rmm_arena_array(arena, total, sizeof *selected);
+        if (!selected) return RMM_ERR_OUT_OF_MEMORY;
+      }
       selected[used] = (identity){i, j};
       place = used ? rmm_box_union(place, p.box) : p.box;
       used += 1;
@@ -243,6 +261,20 @@ rmm_status rmm_text_passages(const rmm_page_box* bands, size_t band_count,
       status = RMM_ERR_INVALID_ARGUMENT;
       goto fail;
     }
+
+  /* Multiple bands reuse the same unions. Single-piece lines already
+   * store their own bounds, so a second copy rarely helps sparse pages. */
+  rmm_page_box* spans = nullptr;
+  if (band_count > 1 && total > line_count) {
+    spans = rmm_arena_array(work, line_count, sizeof *spans);
+    if (!spans) {
+      status = RMM_ERR_OUT_OF_MEMORY;
+      goto fail;
+    }
+    for (size_t i = 0; i < line_count; i += 1)
+      if (lines[i].count) spans[i] = span(lines[i]);
+  }
+
   for (size_t i = 0; i < band_count; i += 1) {
     scratch = rmm_arena_create();
     if (!scratch) {
@@ -250,7 +282,8 @@ rmm_status rmm_text_passages(const rmm_page_box* bands, size_t band_count,
       goto fail;
     }
     selection page = {0}, cut = {0};
-    status = select_text(scratch, bands[i], lines, line_count, total, &page);
+    status =
+        select_text(scratch, bands[i], lines, line_count, total, spans, &page);
     if (status != RMM_OK) goto fail;
     size_t slot = (size_t)page.hash & (capacity - 1);
     if (page.count) {
@@ -278,12 +311,18 @@ rmm_status rmm_text_passages(const rmm_page_box* bands, size_t band_count,
     }
     size_t own = find_key(keys, alone_count, i);
     if (own != SIZE_MAX) {
-      status = select_text(scratch, bands[i], alone[own].lines,
-                           alone[own].line_count, alone_totals[own], &cut);
+      status =
+          select_text(scratch, bands[i], alone[own].lines,
+                      alone[own].line_count, alone_totals[own], nullptr, &cut);
       if (status != RMM_OK) goto fail;
     }
     selection quoted = page.count ? page : cut;
     if (quoted.count) {
+      if (!rmm_box_valid(quoted.place)) {
+        status = RMM_ERR_INVALID_ARGUMENT;
+        goto fail;
+      }
+
       size_t at = result->count;
       rmm_marked_passage* p = &items[at];
       p->band = i;
@@ -303,7 +342,7 @@ rmm_status rmm_text_passages(const rmm_page_box* bands, size_t band_count,
       }
       if (page.count) {
         identity* identities =
-            rmm_arena_calloc(work, page.count, sizeof *identities);
+            rmm_arena_array(work, page.count, sizeof *identities);
         if (!identities) {
           status = RMM_ERR_OUT_OF_MEMORY;
           goto fail;
@@ -359,7 +398,7 @@ rmm_status rmm_text_passages_from_reading(const rmm_page_box* bands,
       rows[i] = (rmm_line){pieces + i, 1};
     }
     status = rmm_text_passages(bands, band_count, rows, line_count, nullptr, 0,
-                               out, error);
+                               out, nullptr);
   }
   rmm_arena_destroy(work);
   return rmm_finish(error, status);
@@ -401,17 +440,29 @@ rmm_status rmm_text_blocks(const rmm_marked_passage* passages, size_t count,
   ordered_box* ordered = rmm_arena_calloc(work, count, sizeof *ordered);
   if (!result || !blocks || !ordered) goto fail;
   *result = (rmm_blocks){blocks, 0, arena};
-  for (size_t i = 0; i < count; i += 1)
-    ordered[i] = (ordered_box){passages[i].place, i};
+  double max_gap = 0;
+  for (size_t i = 0; i < count; i += 1) {
+    rmm_page_box box = passages[i].place;
+    ordered[i] = (ordered_box){box, i};
+    max_gap = fmax(max_gap, (box.y1 - box.y0) * RMM_WITHIN_A_LINE);
+  }
   qsort(ordered, count, sizeof *ordered, vertical_order);
+
+  size_t active = 0;
+  double bottom = -INFINITY;
   for (size_t i = 0; i < count; i += 1) {
     rmm_page_box grown = ordered[i].box;
     double gap = (grown.y1 - grown.y0) * RMM_WITHIN_A_LINE;
+    /* Later passages start at or below this one. Even a chain of merges
+     * cannot cross a gap wider than every incoming passage allows. */
+    if (grown.y0 - bottom > max_gap) active = result->count;
+    bottom = fmax(bottom, grown.y1);
+
     bool joining = true;
     while (joining) {
       joining = false;
-      size_t apart = 0;
-      for (size_t j = 0; j < result->count; j += 1) {
+      size_t apart = active;
+      for (size_t j = active; j < result->count; j += 1) {
         rmm_page_box b = blocks[j];
         double distance = fmax(grown.y0 - b.y1, b.y0 - grown.y1);
         /* A zero-height passage has no gap of its own, so a block it
@@ -426,6 +477,10 @@ rmm_status rmm_text_blocks(const rmm_marked_passage* passages, size_t count,
           blocks[apart++] = b;
       }
       result->count = apart;
+    }
+    if (!rmm_box_valid(grown)) {
+      status = RMM_ERR_INVALID_ARGUMENT;
+      goto fail;
     }
     blocks[result->count++] = grown;
   }
@@ -456,15 +511,18 @@ rmm_status rmm_text_brought(const rmm_line* lines, size_t line_count,
   status = RMM_ERR_OUT_OF_MEMORY;
   if (!arena || !work) goto fail;
   rmm_readings* result = rmm_arena_calloc(arena, 1, sizeof *result);
+
+  /* Each group needs both a matching line and a numbered strip. */
+  size_t max_groups = paired < line_count ? paired : line_count;
   rmm_band_reading* groups =
-      rmm_arena_calloc(arena, line_count, sizeof *groups);
+      rmm_arena_calloc(arena, max_groups, sizeof *groups);
   size_t* assignment = rmm_arena_calloc(work, line_count, sizeof *assignment);
   size_t* chosen = rmm_arena_calloc(work, line_count, sizeof *chosen);
-  size_t* used = rmm_arena_calloc(work, line_count, sizeof *used);
-  size_t capacity = table_capacity(line_count);
+  size_t* used = rmm_arena_calloc(work, max_groups, sizeof *used);
+  size_t capacity = table_capacity(max_groups);
   size_t* slots = rmm_arena_calloc(work, capacity, sizeof *slots);
   rmm_line** group_lines =
-      rmm_arena_calloc(work, line_count, sizeof *group_lines);
+      rmm_arena_calloc(work, max_groups, sizeof *group_lines);
   if (!result || !groups || !assignment || !chosen || !used || !capacity ||
       !slots || !group_lines)
     goto fail;

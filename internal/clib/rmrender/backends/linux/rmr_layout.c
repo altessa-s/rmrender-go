@@ -794,6 +794,7 @@ static rmr_status rmr_linux_layout_create_locked(
         limits.maximum_plan_bytes - l->bytes - lines * sizeof *line_ends;
     rmr_type_metrics last = n->metrics;
 
+    size_t location = 0;
     for (size_t j = 0; j < lines; j++) {
       size_t start = j ? line_ends[j - 1] : 0, end = line_ends[j];
 
@@ -838,8 +839,9 @@ static rmr_status rmr_linux_layout_create_locked(
       if (s != RMR_OK) break;
 
       if (j) baseline += last.height;
-      visual[j] = (rmr_anchor_line){units(copy, start),
-                                    units(copy + start, end - start), baseline};
+      visual[j] = (rmr_anchor_line){location, units(copy + start, end - start),
+                                    baseline};
+      location += visual[j].length;
       if (!j)
         p->right_to_left = pango_layout_line_get_resolved_direction(
                                pango_layout_get_line_readonly(

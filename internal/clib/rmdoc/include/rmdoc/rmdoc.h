@@ -9,8 +9,8 @@
 
 #include "export.h"
 #define RMDOC_VERSION_MAJOR 1
-#define RMDOC_VERSION_MINOR 1
-#define RMDOC_VERSION_PATCH 2
+#define RMDOC_VERSION_MINOR 2
+#define RMDOC_VERSION_PATCH 0
 
 /* C23 API. Counted UTF-8 names may not contain NUL. All output arguments remain
  * unchanged on failure, except error. Passing NULL for error suppresses
@@ -68,6 +68,9 @@ typedef struct {
   size_t size;
 } rmd_buffer;
 
+/* For RMD_ERR_IO, actual holds the Win32 error code or POSIX errno, and
+ * limit is zero. When available, the code also appears in message. When
+ * no OS code is available, actual is zero. */
 typedef struct {
   rmd_status code;
   uint64_t actual, limit;
@@ -123,9 +126,10 @@ RMD_API rmd_limits rmd_limits_default(void);
  * maximum deflate can produce; use to reject implausible archives. */
 RMD_API rmd_limits rmd_limits_format(void);
 
-/* Checks that name is valid UTF-8 and safe for layout: no control
- * characters, backslashes or Unicode format characters, and a path shape
- * (component count, no leading dot) that the layout permits. */
+/* Checks that name is valid UTF-8 and safe for layout: no leading ASCII
+ * drive letter followed by a colon, control characters, backslashes or
+ * Unicode format characters, and a path shape (component count, no leading
+ * dot) that the layout permits. */
 [[nodiscard]] RMD_API rmd_status rmd_validate_name(rmd_str name,
                                                    rmd_layout layout,
                                                    rmd_error* error);
