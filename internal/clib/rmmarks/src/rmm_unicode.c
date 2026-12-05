@@ -135,8 +135,10 @@ static const rmm_decomposition* decomposition(uint32_t cp) {
  * Writes the scalar array to *out and its length to *count. */
 static rmm_status nfd(rmm_arena* arena, rmm_str s, scalar** out,
                       size_t* count) {
-  if (s.length > SIZE_MAX / 4) return RMM_ERR_OUT_OF_MEMORY;
-  scalar* values = rmm_arena_calloc(arena, s.length * 4, sizeof *values);
+  /* ASCII contributes one scalar per byte. Each other scalar takes at
+   * least two bytes and decomposes into at most four scalars. */
+  if (s.length > SIZE_MAX / 2) return RMM_ERR_OUT_OF_MEMORY;
+  scalar* values = rmm_arena_array(arena, s.length * 2, sizeof *values);
   if (!values) return RMM_ERR_OUT_OF_MEMORY;
   size_t used = 0;
   for (size_t at = 0; at < s.length;) {
@@ -182,12 +184,23 @@ static rmm_status nfd(rmm_arena* arena, rmm_str s, scalar** out,
   return RMM_OK;
 }
 
+static bool ascii_only(rmm_str s) {
+  for (size_t i = 0; i < s.length; i += 1)
+    if ((unsigned char)s.bytes[i] >= 0x80) return false;
+  return true;
+}
+
 rmm_status rmm_text_equal(rmm_arena* arena, rmm_str a, rmm_str b, bool* equal) {
   if (a.length == b.length &&
       (!a.length || memcmp(a.bytes, b.bytes, a.length) == 0)) {
     *equal = true;
     return RMM_OK;
   }
+  if (ascii_only(a) && ascii_only(b)) {
+    *equal = false;
+    return RMM_OK;
+  }
+
   scalar *x, *y;
   size_t nx, ny;
   rmm_status status = nfd(arena, a, &x, &nx);

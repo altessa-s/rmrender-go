@@ -76,15 +76,17 @@ const char* rmd_status_string(rmd_status status) {
 rmd_status rmd_fail(rmd_error* e, rmd_status code, rmd_str name,
                     uint64_t actual, uint64_t limit, const char* message) {
   if (e) {
-    *e = (rmd_error){.code = code,
-                     .actual = actual,
-                     .limit = limit,
-                     .name_length = name.length};
+    /* The input name may be a slice of the previous diagnostic. */
+    rmd_error result = {.code = code,
+                        .actual = actual,
+                        .limit = limit,
+                        .name_length = name.length};
     size_t n =
         name.length < sizeof e->name - 1 ? name.length : sizeof e->name - 1;
-    if (name.bytes && n) memcpy(e->name, name.bytes, n);
-    snprintf(e->message, sizeof e->message, "%s",
+    if (name.bytes && n) memcpy(result.name, name.bytes, n);
+    snprintf(result.message, sizeof result.message, "%s",
              message ? message : rmd_status_string(code));
+    *e = result;
   }
   return code;
 }

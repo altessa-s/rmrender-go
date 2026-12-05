@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"math"
+	"strings"
 	"testing"
 
 	"github.com/altessa-s/rmrender-go"
@@ -238,5 +239,33 @@ func TestClosedDocument(t *testing.T) {
 	}
 	if d.Len() != 1 || d.ID() != docID {
 		t.Fatal("a closed document forgot what it held")
+	}
+}
+
+func TestMissingDocumentID(t *testing.T) {
+	data := archive(t, file{docID + ".metadata", []byte("{}")})
+	for _, id := range []string{"other", docID[:2], docID + "0"} {
+		d, err := rmrender.OpenDocument(data, &rmrender.DocumentOptions{ID: id})
+		if d != nil {
+			_ = d.Close()
+			t.Fatalf("opened absent document %q", id)
+		}
+		wantStatus(t, err, rmrender.StatusInvalidArgument)
+	}
+
+	d, err := rmrender.OpenDocument(data, &rmrender.DocumentOptions{ID: docID})
+	if err != nil {
+		t.Fatalf("opening a metadata-only document: %v", err)
+	}
+	defer d.Close()
+}
+
+func TestArchiveErrorNamesEntry(t *testing.T) {
+	const name = "second/p1.rm"
+	data := archive(t, file{"first.metadata", nil}, file{name, nil}, file{name, nil})
+	_, err := rmrender.OpenDocument(data, nil)
+	wantStatus(t, err, rmrender.StatusInvalidArgument)
+	if !strings.Contains(err.Error(), "duplicate name") || !strings.Contains(err.Error(), name) {
+		t.Fatalf("archive error lost the failure or entry name: %v", err)
 	}
 }

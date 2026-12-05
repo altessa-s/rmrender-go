@@ -5,6 +5,7 @@
 #include <rmrender/output.h>
 
 #include "rmr_internal.h"
+#include "rmr_utf8.h"
 #ifdef RMRENDER_TESTING
 static thread_local size_t remaining = SIZE_MAX;
 
@@ -195,25 +196,8 @@ rmr_status rmr_paper_sheet(rmr_paper paper, double w, double h, rmr_rect bounds,
 
 bool rmr_utf8_valid(const char* s, size_t n) {
   for (size_t i = 0; i < n;) {
-    unsigned c = (unsigned char)s[i++];
-    if (c < 128) continue;
-
-    unsigned count = c >= 0xc2 && c <= 0xdf   ? 1
-                     : c >= 0xe0 && c <= 0xef ? 2
-                     : c >= 0xf0 && c <= 0xf4 ? 3
-                                              : 0;
-    if (!count || count > n - i) return false;
-    unsigned v = c & (0x7fu >> count);
-    for (unsigned j = 0; j < count; j++) {
-      unsigned b = (unsigned char)s[i++];
-      if ((b & 0xc0) != 0x80) return false;
-      v = (v << 6) | (b & 63);
-    }
-
-    if ((count == 1 && v < 128) || (count == 2 && v < 2048) ||
-        (count == 3 && v < 65536) || v > 0x10ffff ||
-        (v >= 0xd800 && v <= 0xdfff))
-      return false;
+    uint32_t scalar;
+    if (!rmr_utf8_scalar(s, n, &i, &scalar)) return false;
   }
 
   return true;

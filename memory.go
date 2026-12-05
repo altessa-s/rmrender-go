@@ -28,15 +28,15 @@ func goLength(n C.size_t, what string) (int, error) {
 	return int(n), nil
 }
 
-// goBytes copies a C byte range into Go memory.
-func goBytes(p *C.uint8_t, size C.size_t, what string) ([]byte, error) {
-	n, err := goLength(size, what)
+// bufferBytes copies a C output buffer into Go memory.
+func bufferBytes(b *C.rmr_buffer) ([]byte, error) {
+	n, err := goLength(b.size, "output")
 	if err != nil {
 		return nil, err
 	}
 	out := make([]byte, n)
 	if n > 0 {
-		copy(out, unsafe.Slice((*byte)(unsafe.Pointer(p)), n))
+		copy(out, unsafe.Slice((*byte)(unsafe.Pointer(b.bytes)), n))
 	}
 	return out, nil
 }
@@ -51,14 +51,13 @@ func goText(p *C.char, length C.size_t, what string) (string, error) {
 	return string(unsafe.Slice((*byte)(unsafe.Pointer(p)), n)), nil
 }
 
-// pinned answers the address of b's first byte, pinned by p so that C may
-// hold it for the length of a call; nil for no bytes.
-func pinned(p *runtime.Pinner, b []byte) *C.uint8_t {
-	if len(b) == 0 {
-		return nil
+// assetView pins data until C has consumed the view.
+func assetView(pin *runtime.Pinner, data []byte) C.rmr_asset_view {
+	if len(data) == 0 {
+		return C.rmr_asset_view{}
 	}
-	p.Pin(&b[0])
-	return (*C.uint8_t)(unsafe.Pointer(&b[0]))
+	pin.Pin(&data[0])
+	return C.rmr_asset_view{bytes: (*C.uint8_t)(unsafe.Pointer(&data[0])), size: C.size_t(len(data))}
 }
 
 // cText copies s into C memory as a NUL-terminated string, refusing one that
@@ -74,16 +73,8 @@ func freeText(p *C.char) {
 	C.free(unsafe.Pointer(p))
 }
 
-// takeBuffer copies a C buffer into Go memory and releases it.
-func takeBuffer(b *C.rmr_buffer) ([]byte, error) {
-	defer C.rmr_buffer_free(b)
-	return goBytes(b.bytes, b.size, "output")
-}
-
-// takeSVGPages copies the SVG documents of C into Go memory, one slice
-// each, and releases them.
-func takeSVGPages(p *C.rmr_svg_pages) ([][]byte, error) {
-	defer C.rmr_svg_pages_free(p)
+// svgPageBytes copies each SVG document into its own Go slice.
+func svgPageBytes(p *C.rmr_svg_pages) ([][]byte, error) {
 	count, err := goLength(p.count, "page count")
 	if err != nil {
 		return nil, err
@@ -94,7 +85,7 @@ func takeSVGPages(p *C.rmr_svg_pages) ([][]byte, error) {
 	buffers := unsafe.Slice(p.pages, count)
 	out := make([][]byte, count)
 	for i := range buffers {
-		if out[i], err = goBytes(buffers[i].bytes, buffers[i].size, "output"); err != nil {
+		if out[i], err = bufferBytes(&buffers[i]); err != nil {
 			return nil, err
 		}
 	}

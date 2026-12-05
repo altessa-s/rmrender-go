@@ -65,6 +65,10 @@ rmr_status rmr_fail(rmr_error* e, rmr_status code, size_t index,
  * sequences. */
 bool rmr_utf8_valid(const char* text, size_t size);
 
+/* Checks path coordinates and the order of moves, segments and closes. */
+rmr_status rmr_validate_path(rmr_path_view path, rmr_limits limits,
+                             size_t index, rmr_error* error);
+
 /* Finite coordinates within +/-bound. */
 bool rmr_point_valid(rmr_point p, double bound);
 

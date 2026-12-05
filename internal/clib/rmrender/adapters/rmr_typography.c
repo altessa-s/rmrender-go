@@ -6,6 +6,8 @@
 #include <rmrender/typography.h>
 #include <stdio.h>
 
+#include "../src/rmr_utf8.h"
+
 /* Fill *e (if given) with status and message, and return status. */
 static rmr_status fail(rmr_error* e, rmr_status status, const char* message) {
   if (e) {
@@ -13,44 +15,6 @@ static rmr_status fail(rmr_error* e, rmr_status status, const char* message) {
     snprintf(e->message, sizeof e->message, "%s", message);
   }
   return status;
-}
-
-/* Decode one scalar at *at, rejecting overlong encodings, surrogates and
- * truncated UTF-8; advances *at and sets *units to its UTF-16 length. */
-static bool scalar(rm_str text, size_t* at, size_t* units) {
-  unsigned c = (unsigned char)text.bytes[(*at)++];
-  if (c < 128) {
-    *units = 1;
-    return true;
-  }
-  unsigned count = c >= 0xc2 && c <= 0xdf   ? 1
-                   : c >= 0xe0 && c <= 0xef ? 2
-                   : c >= 0xf0 && c <= 0xf4 ? 3
-                                            : 0;
-  if (!count || count > text.length - *at) return false;
-
-  unsigned value = c & (0x7fu >> count);
-  for (unsigned j = 0; j < count; j++) {
-    unsigned b = (unsigned char)text.bytes[(*at)++];
-    if ((b & 0xc0) != 0x80) return false;
-    value = (value << 6) | (b & 63);
-  }
-
-  if ((count == 1 && value < 128) || (count == 2 && value < 2048) ||
-      (count == 3 && value < 65536) || value > 0x10ffff ||
-      (value >= 0xd800 && value <= 0xdfff))
-    return false;
-  *units = value >= 65536 ? 2 : 1;
-  return true;
-}
-
-/* True if t is entirely well-formed UTF-8. */
-static bool utf8(rm_str t) {
-  for (size_t i = 0; i < t.length;) {
-    size_t units;
-    if (!scalar(t, &i, &units)) return false;
-  }
-  return true;
 }
 
 /* True if c lies within [lo, hi]. */
@@ -82,8 +46,6 @@ rmr_status rmr_lines_type_metrics(const rm_paragraph_format* format,
     return fail(error, RMR_ERR_INVALID_ARGUMENT, "missing text or output");
   if (text.length > limits.maximum_elements)
     return fail(error, RMR_ERR_LIMIT, "text metrics work limit");
-  if (!utf8(text))
-    return fail(error, RMR_ERR_INVALID_ARGUMENT, "invalid text UTF-8");
 
   int level = format ? rm_paragraph_format_heading_level(format) : 0;
   /* Columns: Latin, Noto, CJK, Thai, Arabic, Hebrew. */
@@ -99,10 +61,10 @@ rmr_status rmr_lines_type_metrics(const rm_paragraph_format* format,
   bool first_cyrillic = false;
   double height = heights[level][0];
   for (size_t i = 0; i < text.length;) {
-    uint32_t c = (uint8_t)text.bytes[i++];
-    unsigned rest = c < 0x80 ? 0 : c < 0xe0 ? 1 : c < 0xf0 ? 2 : 3;
-    if (rest) c &= (1u << (6 - rest)) - 1u;
-    while (rest--) c = (c << 6) | ((uint8_t)text.bytes[i++] & 63u);
+    uint32_t c;
+    if (!rmr_utf8_scalar(text.bytes, text.length, &i, &c))
+      return fail(error, RMR_ERR_INVALID_ARGUMENT, "invalid text UTF-8");
+
     bool cy = cyrillic(c);
     first_cyrillic |= cy;
     int script = arabic(c)             ? 4

@@ -237,9 +237,7 @@ void rmr_pdf_text_format(rmr_pdf_text* t, const char* format, ...) {
 }
 
 void rmr_pdf_text_number(rmr_pdf_text* t, double v, unsigned decimals) {
-  if (RMR_PDF_NUMBER_SIZE > t->capacity - t->size &&
-      !rmr_pdf_text_reserve(t, RMR_PDF_NUMBER_SIZE))
-    return;
+  if (!rmr_pdf_text_reserve(t, RMR_PDF_NUMBER_SIZE)) return;
   char* at = (char*)t->bytes + t->size;
   t->size +=
       decimals ? rmr_pdf_decimal(at, v, decimals) : rmr_pdf_number(at, v);

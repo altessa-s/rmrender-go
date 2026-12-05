@@ -40,17 +40,32 @@ bool rmm_box_valid(rmm_page_box b) {
          isfinite(b.y0 + b.y1);
 }
 
+/* A point outside the frame can have a representable fraction even when
+ * its distance from the origin exceeds the range of double. */
+static double fraction(double point, double origin, double extent) {
+  double delta = point - origin;
+  if (isinf(delta)) return (point * .5 - origin * .5) / (extent * .5);
+  return delta / extent;
+}
+
 rmm_page_box rmm_box_inside(rmm_page_box b, rmm_page_box f) {
   double w = f.x1 - f.x0, h = f.y1 - f.y0;
   if (!(w > 0 && h > 0)) return b;
-  return (rmm_page_box){(b.x0 - f.x0) / w, (b.y0 - f.y0) / h, (b.x1 - f.x0) / w,
-                        (b.y1 - f.y0) / h};
+  return (rmm_page_box){fraction(b.x0, f.x0, w), fraction(b.y0, f.y0, h),
+                        fraction(b.x1, f.x0, w), fraction(b.y1, f.y0, h)};
+}
+
+static double within(double ratio, double origin, double extent) {
+  /* Only the final coordinate needs to fit, even on targets without
+   * implicit multiply-add contraction. */
+  if (isinf(ratio * extent)) return fma(ratio, extent, origin);
+  return origin + ratio * extent;
 }
 
 rmm_page_box rmm_box_within(rmm_page_box b, rmm_page_box f) {
   double w = f.x1 - f.x0, h = f.y1 - f.y0;
-  return (rmm_page_box){f.x0 + b.x0 * w, f.y0 + b.y0 * h, f.x0 + b.x1 * w,
-                        f.y0 + b.y1 * h};
+  return (rmm_page_box){within(b.x0, f.x0, w), within(b.y0, f.y0, h),
+                        within(b.x1, f.x0, w), within(b.y1, f.y0, h)};
 }
 
 rmm_page_box rmm_box_union(rmm_page_box a, rmm_page_box b) {

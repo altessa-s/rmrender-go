@@ -10,7 +10,7 @@
 // alike, so that the C names stay as written and the linker sees only the
 // prefixed ones: rmlines-go, rmdoc-go and rmmarks-go compile the same
 // libraries under their own names, and one program may link them all.
-// 607 symbols, read with nm from objects of both backends; Windows
+// 678 symbols, read with nm from objects of both backends; Windows
 // compiles the Cairo backend's sources, and its _WIN32 branches add no other.
 
 #ifndef RMRENDER_GO_CLIB_SYMBOLS_H
@@ -23,8 +23,11 @@
 #define rm_arena_strndup rmrgo_rm_arena_strndup
 #define rm_buf_append rmrgo_rm_buf_append
 #define rm_buf_append_byte rmrgo_rm_buf_append_byte
+#define rm_buf_begin_subblock rmrgo_rm_buf_begin_subblock
+#define rm_buf_end_subblock rmrgo_rm_buf_end_subblock
 #define rm_buf_free rmrgo_rm_buf_free
 #define rm_buf_init rmrgo_rm_buf_init
+#define rm_buf_shrink rmrgo_rm_buf_shrink
 #define rm_buf_take rmrgo_rm_buf_take
 #define rm_bytes_free rmrgo_rm_bytes_free
 #define rm_crdt_equal rmrgo_rm_crdt_equal
@@ -35,14 +38,10 @@
 #define rm_draft_stroke_make rmrgo_rm_draft_stroke_make
 #define rm_edit_add_layer rmrgo_rm_edit_add_layer
 #define rm_edit_bytes rmrgo_rm_edit_bytes
-#define rm_edit_check_ids rmrgo_rm_edit_check_ids
-#define rm_edit_check_location rmrgo_rm_edit_check_location
 #define rm_edit_close rmrgo_rm_edit_close
-#define rm_edit_commit rmrgo_rm_edit_commit
 #define rm_edit_cut_stroke rmrgo_rm_edit_cut_stroke
 #define rm_edit_delete_layer rmrgo_rm_edit_delete_layer
 #define rm_edit_erase rmrgo_rm_edit_erase
-#define rm_edit_forget_previous rmrgo_rm_edit_forget_previous
 #define rm_edit_insert_stroke rmrgo_rm_edit_insert_stroke
 #define rm_edit_layers rmrgo_rm_edit_layers
 #define rm_edit_layers_free rmrgo_rm_edit_layers_free
@@ -120,14 +119,16 @@
 #define rm_scan_highlighter_items rmrgo_rm_scan_highlighter_items
 #define rm_skip_crdt rmrgo_rm_skip_crdt
 #define rm_split_text_runs rmrgo_rm_split_text_runs
+#define rm_split_text_runs_checked rmrgo_rm_split_text_runs_checked
+#define rm_split_text_runs_with_cuts rmrgo_rm_split_text_runs_with_cuts
 #define rm_status_string rmrgo_rm_status_string
 #define rm_text_block_checkbox_state rmrgo_rm_text_block_checkbox_state
-#define rm_text_check_ids rmrgo_rm_text_check_ids
 #define rm_text_column_setting rmrgo_rm_text_column_setting
 #define rm_text_column_widest_fitting rmrgo_rm_text_column_widest_fitting
 #define rm_text_column_width rmrgo_rm_text_column_width
 #define rm_text_counts_add rmrgo_rm_text_counts_add
 #define rm_text_record_order rmrgo_rm_text_record_order
+#define rm_utf8_is_valid rmrgo_rm_utf8_is_valid
 #define rm_utf8_next rmrgo_rm_utf8_next
 #define rm_utf8_repair rmrgo_rm_utf8_repair
 #define rm_utf8_repair_bound rmrgo_rm_utf8_repair_bound
@@ -152,14 +153,15 @@
 #define rm_write_top_block rmrgo_rm_write_top_block
 #define rm_write_u16 rmrgo_rm_write_u16
 #define rm_write_u32 rmrgo_rm_write_u32
+#define rm_write_u32_at rmrgo_rm_write_u32_at
 #define rm_write_varuint rmrgo_rm_write_varuint
 #define rmd_alloc rmrgo_rmd_alloc
 #define rmd_archive_free rmrgo_rmd_archive_free
 #define rmd_buffer_free rmrgo_rmd_buffer_free
 #define rmd_calloc rmrgo_rmd_calloc
+#define rmd_check_source rmrgo_rmd_check_source
 #define rmd_combining rmrgo_rmd_combining
 #define rmd_combining_count rmrgo_rmd_combining_count
-#define rmd_contents rmrgo_rmd_contents
 #define rmd_crc32 rmrgo_rmd_crc32
 #define rmd_decompositions rmrgo_rmd_decompositions
 #define rmd_decompositions_count rmrgo_rmd_decompositions_count
@@ -170,6 +172,7 @@
 #define rmd_format rmrgo_rmd_format
 #define rmd_format_count rmrgo_rmd_format_count
 #define rmd_inflate rmrgo_rmd_inflate
+#define rmd_io_fail rmrgo_rmd_io_fail
 #define rmd_limits_default rmrgo_rmd_limits_default
 #define rmd_limits_format rmrgo_rmd_limits_format
 #define rmd_names_check rmrgo_rmd_names_check
@@ -245,7 +248,74 @@
 #define rmd_writer_close rmrgo_rmd_writer_close
 #define rmd_writer_finish rmrgo_rmd_writer_finish
 #define rmd_writer_open rmrgo_rmd_writer_open
+#define rmi_append_unlinked_placements rmrgo_rmi_append_unlinked_placements
+#define rmi_block_is_sequence rmrgo_rmi_block_is_sequence
+#define rmi_block_limit rmrgo_rmi_block_limit
+#define rmi_block_supported_version rmrgo_rmi_block_supported_version
+#define rmi_buf_fail rmrgo_rmi_buf_fail
+#define rmi_buf_propagate rmrgo_rmi_buf_propagate
+#define rmi_buf_status rmrgo_rmi_buf_status
+#define rmi_chain_order rmrgo_rmi_chain_order
+#define rmi_decode_text_row_tag6 rmrgo_rmi_decode_text_row_tag6
+#define rmi_edit_add_layer rmrgo_rmi_edit_add_layer
+#define rmi_edit_cut_stroke rmrgo_rmi_edit_cut_stroke
+#define rmi_edit_delete_layer rmrgo_rmi_edit_delete_layer
+#define rmi_edit_erase_bytes rmrgo_rmi_edit_erase_bytes
+#define rmi_edit_insert_stroke rmrgo_rmi_edit_insert_stroke
+#define rmi_edit_layers rmrgo_rmi_edit_layers
+#define rmi_edit_move_layer rmrgo_rmi_edit_move_layer
+#define rmi_edit_replace_text rmrgo_rmi_edit_replace_text
+#define rmi_edit_set_node_name rmrgo_rmi_edit_set_node_name
+#define rmi_edit_set_node_visible rmrgo_rmi_edit_set_node_visible
+#define rmi_edit_transform_strokes rmrgo_rmi_edit_transform_strokes
+#define rmi_edit_transform_valid rmrgo_rmi_edit_transform_valid
+#define rmi_error_set rmrgo_rmi_error_set
+#define rmi_line_item_wire_fits rmrgo_rmi_line_item_wire_fits
+#define rmi_next_text_row_envelope rmrgo_rmi_next_text_row_envelope
+#define rmi_next_text_settings_field rmrgo_rmi_next_text_settings_field
+#define rmi_parse_image_key rmrgo_rmi_parse_image_key
+#define rmi_parse_page_with_edit_state rmrgo_rmi_parse_page_with_edit_state
+#define rmi_parse_style_value rmrgo_rmi_parse_style_value
+#define rmi_parse_text_row rmrgo_rmi_parse_text_row
+#define rmi_parse_tree_node rmrgo_rmi_parse_tree_node
+#define rmi_pen_color_valid rmrgo_rmi_pen_color_valid
+#define rmi_pen_thickness_valid rmrgo_rmi_pen_thickness_valid
+#define rmi_pen_tool_valid rmrgo_rmi_pen_tool_valid
+#define rmi_removed_subtrees rmrgo_rmi_removed_subtrees
+#define rmi_resolved_column_width rmrgo_rmi_resolved_column_width
+#define rmi_scene_anchor_under rmrgo_rmi_scene_anchor_under
+#define rmi_scene_attachment_name rmrgo_rmi_scene_attachment_name
+#define rmi_scene_check_ids rmrgo_rmi_scene_check_ids
+#define rmi_scene_check_layer_materialization_id rmrgo_rmi_scene_check_layer_materialization_id
+#define rmi_scene_check_location rmrgo_rmi_scene_check_location
+#define rmi_scene_destroy rmrgo_rmi_scene_destroy
+#define rmi_scene_free_scratch rmrgo_rmi_scene_free_scratch
+#define rmi_scene_group_by_parent rmrgo_rmi_scene_group_by_parent
+#define rmi_scene_layers rmrgo_rmi_scene_layers
+#define rmi_scene_live_removed_nodes rmrgo_rmi_scene_live_removed_nodes
+#define rmi_scene_node_state rmrgo_rmi_scene_node_state
+#define rmi_scene_order_items rmrgo_rmi_scene_order_items
+#define rmi_scene_order_items_ex rmrgo_rmi_scene_order_items_ex
+#define rmi_scene_read_blocks rmrgo_rmi_scene_read_blocks
+#define rmi_scene_read_blocks_ex rmrgo_rmi_scene_read_blocks_ex
+#define rmi_scene_resolve_stroke_targets rmrgo_rmi_scene_resolve_stroke_targets
+#define rmi_scene_stroke_successors rmrgo_rmi_scene_stroke_successors
+#define rmi_skip_tagged_value rmrgo_rmi_skip_tagged_value
+#define rmi_stroke_color_valid rmrgo_rmi_stroke_color_valid
+#define rmi_text_flat_map_free rmrgo_rmi_text_flat_map_free
+#define rmi_text_item_span rmrgo_rmi_text_item_span
+#define rmi_tree_links rmrgo_rmi_tree_links
+#define rmi_tree_parent_of rmrgo_rmi_tree_parent_of
+#define rmi_tree_reachable_from_root rmrgo_rmi_tree_reachable_from_root
+#define rmi_tree_state_build rmrgo_rmi_tree_state_build
+#define rmi_tree_state_free rmrgo_rmi_tree_state_free
+#define rmi_utf8_repair_alloc rmrgo_rmi_utf8_repair_alloc
+#define rmi_utf8_repaired_scalar_count rmrgo_rmi_utf8_repaired_scalar_count
+#define rmi_uuid_is_nil rmrgo_rmi_uuid_is_nil
+#define rmi_varuint_size rmrgo_rmi_varuint_size
+#define rmi_write_text_settings_width rmrgo_rmi_write_text_settings_width
 #define rmm_arena_alloc rmrgo_rmm_arena_alloc
+#define rmm_arena_array rmrgo_rmm_arena_array
 #define rmm_arena_calloc rmrgo_rmm_arena_calloc
 #define rmm_arena_create rmrgo_rmm_arena_create
 #define rmm_arena_destroy rmrgo_rmm_arena_destroy
@@ -622,6 +692,7 @@
 #define rmr_template_store_resolve rmrgo_rmr_template_store_resolve
 #define rmr_transform_point rmrgo_rmr_transform_point
 #define rmr_utf8_valid rmrgo_rmr_utf8_valid
+#define rmr_validate_path rmrgo_rmr_validate_path
 #define rmr_version rmrgo_rmr_version
 
 #endif

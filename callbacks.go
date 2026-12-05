@@ -36,17 +36,17 @@ type call struct {
 	// ctx, even for a context without a deadline or cancellation channel.
 	cancel unsafe.Pointer
 
-	// pinner keeps the bytes lent to C in place until the call returns;
-	// lent keeps them alive.
-	pinner runtime.Pinner
-	lent   [][]byte
+	// Both backends consume a font or template before requesting the next
+	// one. Image views can coexist while a page plan is being built.
+	resourcePin runtime.Pinner
+	imagePins   runtime.Pinner
 
 	// out receives the file of an export written as it is produced.
 	out *output
 
-	// unreadable holds the pages the call was told do not parse, in the
-	// order it was told of them.
-	unreadable []int
+	// Reports need the count. A strict error needs the last page's index.
+	unreadableCount int
+	lastUnreadable  int
 
 	// err is what the first failed callback failed with.
 	err error
@@ -93,8 +93,8 @@ func (c *call) run(f func(handle C.uintptr_t) C.rmr_status) C.rmr_status {
 	h := cgo.NewHandle(c)
 	status := f(C.uintptr_t(h))
 	h.Delete()
-	c.pinner.Unpin()
-	c.lent = nil
+	c.resourcePin.Unpin()
+	c.imagePins.Unpin()
 	c.callbacks.stop()
 	liveHandles.Add(-1)
 	if c.panicked {
@@ -117,17 +117,6 @@ func (c *call) errorOf(status C.rmr_status, cerr *C.rmr_error) error {
 	return e
 }
 
-// lend hands data to C for the rest of the call, pinned in place.
-func (c *call) lend(data []byte, out *C.rmr_asset_view) {
-	if len(data) == 0 {
-		*out = C.rmr_asset_view{}
-		return
-	}
-	c.lent = append(c.lent, data)
-	out.bytes = pinned(&c.pinner, data)
-	out.size = C.size_t(len(data))
-}
-
 // read answers the file name of fsys, nil when it is not there.
 func (c *call) read(fsys fs.FS, name string) ([]byte, error) {
 	if fsys == nil || !fs.ValidPath(name) {
@@ -148,6 +137,10 @@ func (c *call) read(fsys fs.FS, name string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	// A successful ReadFile can return a nil slice for an empty file.
+	if data == nil {
+		return []byte{}, nil
+	}
 	return data, nil
 }
 
@@ -167,6 +160,7 @@ func resourceName(p *C.char, length C.size_t) (string, bool) {
 //export rmrgoFont
 func rmrgoFont(handle C.uintptr_t, name *C.char, out *C.rmr_asset_view) (status C.rmr_status) {
 	c := cgo.Handle(handle).Value().(*call)
+	c.resourcePin.Unpin()
 	data, err := c.read(c.fonts, C.GoString(name)+".ttf")
 	if c.panicked || c.exited {
 		return C.RMR_ERR_BACKEND
@@ -175,10 +169,13 @@ func rmrgoFont(handle C.uintptr_t, name *C.char, out *C.rmr_asset_view) (status 
 		c.fail(err)
 		return C.RMR_ERR_BACKEND
 	}
-	if len(data) == 0 {
+	if data == nil {
 		return C.RMR_ERR_UNSUPPORTED
 	}
-	c.lend(data, out)
+	if len(data) == 0 {
+		return C.RMR_ERR_BACKEND
+	}
+	*out = assetView(&c.resourcePin, data)
 	return C.RMR_OK
 }
 
@@ -194,8 +191,10 @@ func rmrgoTemplate(handle C.uintptr_t, name *C.char, length C.size_t, out *C.rmr
 	if !ok {
 		return C.RMR_ERR_INVALID_ARGUMENT
 	}
+	c.resourcePin.Unpin()
+	filename := n + ".template"
 	for _, layer := range c.templates.layers() {
-		data, err := c.read(layer, n+".template")
+		data, err := c.read(layer, filename)
 		if c.panicked || c.exited {
 			return C.RMR_ERR_BACKEND
 		}
@@ -204,7 +203,10 @@ func rmrgoTemplate(handle C.uintptr_t, name *C.char, length C.size_t, out *C.rmr
 			return C.RMR_ERR_BACKEND
 		}
 		if data != nil {
-			c.lend(data, out)
+			if len(data) == 0 {
+				return C.RMR_ERR_INVALID_ARGUMENT
+			}
+			*out = assetView(&c.resourcePin, data)
 			return C.RMR_OK
 		}
 	}
@@ -280,7 +282,8 @@ func rmrgoWrite(handle C.uintptr_t, bytes *C.uint8_t, size C.size_t) (status C.r
 func rmrgoUnreadable(handle C.uintptr_t, page C.size_t, _ C.rmr_status) {
 	c := cgo.Handle(handle).Value().(*call)
 	if uint64(page) <= uint64(maxInt) {
-		c.unreadable = append(c.unreadable, int(page))
+		c.unreadableCount++
+		c.lastUnreadable = int(page)
 	}
 }
 
@@ -319,7 +322,10 @@ func rmrgoImage(handle C.uintptr_t, name *C.char, length C.size_t, out *C.rmr_as
 		c.fail(err)
 		return C.RMR_ERR_BACKEND
 	}
-	c.lend(data, out)
+	if data != nil && len(data) == 0 {
+		return C.RMR_ERR_BACKEND
+	}
+	*out = assetView(&c.imagePins, data)
 	return C.RMR_OK
 }
 

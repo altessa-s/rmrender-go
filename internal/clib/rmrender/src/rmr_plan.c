@@ -16,8 +16,8 @@ static void include(rmr_point p, double* x0, double* y0, double* x1,
 
 /* Validates path's elements and coordinates and checks it is a
  * well-formed sequence of moves/segments/closes. */
-static rmr_status validate_path(rmr_path_view path, rmr_limits l, size_t index,
-                                rmr_error* e) {
+rmr_status rmr_validate_path(rmr_path_view path, rmr_limits l, size_t index,
+                             rmr_error* e) {
   if (!path.elements && path.count)
     return rmr_fail(e, RMR_ERR_INVALID_ARGUMENT, index,
                     "missing path elements");
@@ -173,7 +173,7 @@ rmr_status rmr_plan_create(const rmr_draw* draws, size_t count,
       return rmr_fail(e, RMR_ERR_INVALID_ARGUMENT, i, "missing mask bytes");
     }
 
-    rmr_status status = validate_path(d->path, l, i, e);
+    rmr_status status = rmr_validate_path(d->path, l, i, e);
     if (status != RMR_OK) return status;
 
     if (d->eraser_count && !d->erasers)
@@ -188,7 +188,7 @@ rmr_status rmr_plan_create(const rmr_draw* draws, size_t count,
       if (path.count > l.maximum_elements - elements)
         return rmr_fail(e, RMR_ERR_LIMIT, i, "eraser geometry limit");
       elements += path.count;
-      status = validate_path(path, l, i, e);
+      status = rmr_validate_path(path, l, i, e);
       if (status != RMR_OK) return status;
     }
 
