@@ -487,8 +487,9 @@ its own context does, with that context's error, and one that takes no context o
 `NewFonts` hold neither.
 
 **Resources through `fs.FS`, never through paths.** Fonts, templates and images reach C through callbacks: a `runtime/cgo.Handle` carried as an
-integer, and exported Go functions that read the file and lend its bytes to C, pinned with `runtime.Pinner` until the call returns. A read
-failure becomes the error's cause. Reads run on a separate goroutine, synchronously with the call. A panic or `runtime.Goexit` stops C;
+integer, and exported Go functions that read the file and pin its bytes with `runtime.Pinner`. A font or template stays pinned until the next
+such read or the end of the call. Image data stays pinned until the call returns. A read failure becomes the error's cause. Reads run on a
+separate goroutine, synchronously with the call. A panic or `runtime.Goexit` stops C;
 after C returns, the handle is deleted, lent bytes dropped and pins released, then the calling goroutine panics or exits, running its
 deferred functions. One worker is reused for the reads, writer pieces and progress reports of each call; see [Options.Progress]. The fonts are
 loaded from memory, so no temporary files are written, except by the Cairo backend on macOS, where Fontconfig needs files, and on Windows,

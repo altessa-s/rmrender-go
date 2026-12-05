@@ -33,29 +33,24 @@ func live(ctx context.Context) error {
 	return nil
 }
 
-// watch answers a C flag raised when ctx ends, and the function that stops
-// watching and releases it. Progress needs a flag even if ctx cannot end,
-// so that an abnormal callback can stop C.
-func watch(ctx context.Context, progress bool) (unsafe.Pointer, func()) {
-	if ctx.Done() == nil && !progress {
-		return nil, func() {}
-	}
-	flag := C.rmrgo_flag_new()
+// watchFlag takes ownership of a newly allocated C flag. An allocation
+// failure must reach the caller before it starts a render it cannot stop.
+func watchFlag(ctx context.Context, flag unsafe.Pointer) (func(), error) {
 	if flag == nil {
-		return nil, func() {}
+		return nil, &Error{Status: StatusOutOfMemory, Message: "cancellation flag allocation failed"}
 	}
 	raised := make(chan struct{})
 	stop := context.AfterFunc(ctx, func() {
 		C.rmrgo_flag_raise(flag)
 		close(raised)
 	})
-	return flag, func() {
+	return func() {
 		if !stop() {
 			// Raising has begun: the flag is freed only after it.
 			<-raised
 		}
 		C.rmrgo_flag_free(flag)
-	}
+	}, nil
 }
 
 // render makes one call into C for o: with o's fonts borrowed and in the
@@ -92,10 +87,16 @@ func renderCall(ctx context.Context, o *Options, c *call, f func(r *C.rmrgo_requ
 			r.fonts = o.Fonts.c
 		}
 	}
-	flag, stop := watch(ctx, bool(r.progress))
-	defer stop()
-	r.cancel = flag
-	c.cancel = flag
+	if ctx.Done() != nil || bool(r.progress) {
+		r.cancel = C.rmrgo_flag_new()
+		stop, err := watchFlag(ctx, r.cancel)
+		if err != nil {
+			return err
+		}
+		defer stop()
+	}
+
+	c.cancel = r.cancel
 	c.ctx = ctx
 	if o != nil {
 		c.progress = o.Progress

@@ -216,11 +216,11 @@ func (d *Document) CheckPage(i int) error {
 // not parse: the last such page c was told of, which the failure indexes.
 func (d *Document) explain(err error, o *Options, c *call) error {
 	var e *Error
-	if (o != nil && o.Unreadable != UnreadableStrict) || len(c.unreadable) == 0 ||
+	if (o != nil && o.Unreadable != UnreadableStrict) || c.unreadableCount == 0 ||
 		!errors.As(err, &e) || e.Err != nil {
 		return err
 	}
-	page := c.unreadable[len(c.unreadable)-1]
+	page := c.lastUnreadable
 	if e.Index != page {
 		return err
 	}
@@ -296,13 +296,14 @@ func (d *Document) PageSVG(ctx context.Context, i int, o *Options) ([]byte, erro
 	told := &call{}
 	err = d.use(ctx, func(c *C.rmrgo_document) error {
 		var out C.rmr_buffer
+		defer C.rmr_buffer_free(&out)
 		err := renderCall(ctx, o, told, func(r *C.rmrgo_request, cerr *C.rmr_error) C.rmr_status {
 			return C.rmrgo_document_page_svg(r, c, index, &out, cerr)
 		})
 		if err != nil {
 			return d.explain(err, o, told)
 		}
-		svg, err = takeBuffer(&out)
+		svg, err = bufferBytes(&out)
 		return err
 	})
 	if err != nil {
@@ -336,7 +337,7 @@ func (d *Document) SVG(ctx context.Context, o *Options) ([][]byte, Report, error
 		if err != nil {
 			return d.explain(err, o, told)
 		}
-		pages, err = takeSVGPages(&out)
+		pages, err = svgPageBytes(&out)
 		return err
 	})
 	if err != nil {
@@ -403,7 +404,7 @@ func (d *Document) PDF(ctx context.Context, mode PDFMode, o *Options) ([]byte, R
 		if err != nil {
 			return d.explain(err, o, told)
 		}
-		pdf, err = takeBuffer(&out)
+		pdf, err = bufferBytes(&out)
 		return err
 	})
 	if err != nil {
@@ -499,7 +500,7 @@ func (o *Options) maximumPages() (int, error) {
 // reportOf answers the C library's report of a document export, and the
 // unreadable pages call c was told of.
 func reportOf(cr *C.rmr_document_report, c *call) (Report, error) {
-	report := Report{UnreadablePages: len(c.unreadable)}
+	report := Report{UnreadablePages: c.unreadableCount}
 	for _, f := range []struct {
 		to   *int
 		from C.size_t

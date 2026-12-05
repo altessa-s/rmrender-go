@@ -344,6 +344,15 @@ static rmr_status archive_failure(rmd_status status, const rmd_error *archive, r
             snprintf(e->message, sizeof e->message, "archive: %s: %s", words, archive->message);
         else
             snprintf(e->message, sizeof e->message, "archive: %s", words);
+
+        // The reader can also report raw, invalid names. Include a complete
+        // entry name only when it is safe to print and fits the diagnostic.
+        rmd_str name = {archive->name, archive->name_length};
+        size_t used = strlen(e->message);
+        if (name.length && name.length < sizeof archive->name &&
+            name.length + 3 <= sizeof e->message - used &&
+            rmd_validate_name(name, RMD_DEVICE, nullptr) == RMD_OK)
+            snprintf(e->message + used, sizeof e->message - used, ": %s", name.bytes);
     }
     return mapped;
 }
@@ -351,6 +360,27 @@ static rmr_status archive_failure(rmd_status status, const rmd_error *archive, r
 static bool ends_with(rmd_str s, const char *tail) {
     size_t n = strlen(tail);
     return s.length >= n && !memcmp(s.bytes + s.length - n, tail, n);
+}
+
+// A document can consist solely of metadata or page files. Match the ID
+// extracted by rmdoc even when there is no .content entry.
+static rmd_str choose_document(const rmd_archive *archive, const char *id, size_t length) {
+    for (size_t i = 0; i < archive->count; i++) {
+        rmd_str name = archive->files[i].name;
+        if (!id) {
+            if (ends_with(name, ".content"))
+                return rmd_document_id(name);
+            continue;
+        }
+
+        rmd_str candidate = rmd_document_id(name);
+        if (candidate.length == length && !memcmp(candidate.bytes, id, length))
+            return candidate;
+    }
+
+    if (!id && archive->count)
+        return rmd_document_id(archive->files[0].name);
+    return (rmd_str){0};
 }
 
 void rmrgo_document_free(rmrgo_document *d) {
@@ -385,19 +415,11 @@ rmr_status rmrgo_document_open(const uint8_t *bytes, size_t size, const char *id
         return archive_failure(as, &archive, e);
     }
 
-    // Without an ID, the first document with a .content file, or else the
-    // first document at all.
-    rmd_str chosen = {id, id_length};
-    if (!id) {
-        for (size_t i = 0; i < d->archive.count && !chosen.bytes; i++)
-            if (ends_with(d->archive.files[i].name, ".content"))
-                chosen = rmd_document_id(d->archive.files[i].name);
-        if (!chosen.bytes && d->archive.count)
-            chosen = rmd_document_id(d->archive.files[0].name);
-    }
+    rmd_str chosen = choose_document(&d->archive, id, id_length);
     if (!chosen.bytes || !chosen.length) {
         rmrgo_document_free(d);
-        return fail(e, RMR_ERR_INVALID_ARGUMENT, "archive holds no document");
+        return fail(e, RMR_ERR_INVALID_ARGUMENT,
+                    id ? "document ID not found" : "archive holds no document");
     }
     d->id = malloc(chosen.length + 1);
     if (!d->id) {

@@ -334,3 +334,36 @@ func (c cancellingFS) Open(string) (fs.File, error) {
 	time.Sleep(100 * time.Millisecond)
 	return nil, fs.ErrNotExist
 }
+
+// An FS may return nil bytes for a successful read of an empty file.
+type emptyFileFS struct {
+	fs.FS
+	data []byte
+}
+
+func (f emptyFileFS) ReadFile(string) ([]byte, error) { return f.data, nil }
+
+func TestEmptyResources(t *testing.T) {
+	for _, data := range [][]byte{nil, {}} {
+		files := emptyFileFS{FS: fstest.MapFS{}, data: data}
+		t.Run("template", func(t *testing.T) {
+			o := withFonts(t, rmrender.Options{
+				Template: "P Grid small", Templates: rmrender.NewTemplates(files),
+			})
+			_, err := rmrender.PageSVG(context.Background(), loadPage(t, strokesPage), o)
+			wantStatus(t, err, rmrender.StatusInvalidArgument)
+		})
+		t.Run("image", func(t *testing.T) {
+			o := withFonts(t, rmrender.Options{Images: files})
+			_, err := rmrender.PageImage(context.Background(), loadAuthored(t, imagePage), 0.25, o)
+			wantStatus(t, err, rmrender.StatusBackend)
+		})
+		t.Run("font", func(t *testing.T) {
+			f, err := rmrender.NewFonts(files)
+			if f != nil {
+				_ = f.Close()
+			}
+			wantStatus(t, err, rmrender.StatusBackend)
+		})
+	}
+}

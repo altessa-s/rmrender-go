@@ -86,13 +86,14 @@ func PagePDF(ctx context.Context, data []byte, o *Options) ([]byte, error) {
 	}
 	defer C.rm_page_free(page)
 	var out C.rmr_buffer
+	defer C.rmr_buffer_free(&out)
 	err = render(ctx, o, func(r *C.rmrgo_request, cerr *C.rmr_error) C.rmr_status {
 		return C.rmrgo_page_pdf(r, page, &out, cerr)
 	})
 	if err != nil {
 		return nil, err
 	}
-	return takeBuffer(&out)
+	return bufferBytes(&out)
 }
 
 // PageJPEG is [PageImage], flattened onto o.Background, or white without
@@ -126,13 +127,14 @@ func PageSVG(ctx context.Context, data []byte, o *Options) ([]byte, error) {
 	}
 	defer C.rm_page_free(page)
 	var out C.rmr_buffer
+	defer C.rmr_buffer_free(&out)
 	err = render(ctx, o, func(r *C.rmrgo_request, cerr *C.rmr_error) C.rmr_status {
 		return C.rmrgo_page_svg(r, page, &out, cerr)
 	})
 	if err != nil {
 		return nil, err
 	}
-	return takeBuffer(&out)
+	return bufferBytes(&out)
 }
 
 // PageMarks answers the highlights of the .rm page data: the text each one
