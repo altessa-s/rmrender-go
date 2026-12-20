@@ -12,14 +12,14 @@ from pathlib import Path
 import tarfile
 import urllib.request
 
-REVISION = "8125"
+REVISION = "8206"
 HASHES = {
-    "win-x64": "9a964261760cff52570aabf038ab346d3a5034dd8b30d0d5fe8861235d356b8b",
-    "win-arm64": "d394ba61991fb53f4d87f70988035f337d9e73f2bd2c3c1b966df8c43fcabb05",
-    "mac-arm64": "4939bd935ac83ddc09a3a4f038bc43a19cea1660316a3667f26cb07a070e139d",
-    "mac-x64": "8a5193535b80c7215d8932f6647ae5097465b6dba2811602c21e120c2af112b0",
-    "linux-x64": "e1c3ce6e270cb5e0c20816b379ad9f2c1309972697c505f508de92bf5e7d6659",
-    "linux-arm64": "8b8818f2ec57d1b213d952ca6d7f0ffeca9d0110487d0e20ad83ba918bc92efa",
+    "win-x64": "6b24b1d1247e2471ef90042546ec8500bffc3d6948b03c367bc148e87dd45489",
+    "win-arm64": "3cc5480ae11832940b54d974b7f1030fb42503361ae8d9ffd235673d3c6cf93d",
+    "mac-arm64": "ff8b91a67548f723170700a4b6ca68d4facf40c12996b503f33b7a8b440fbc45",
+    "mac-x64": "db2e919b147fb3135ee7a8c4ee6266facf0639c29c15f4b057b13d57a0101122",
+    "linux-x64": "d9a0530e58ba813240eb699ad47c1c699e4dd6f967941b4a76ca1e9e61f38d89",
+    "linux-arm64": "f45c3e58b3d1a478533ac19fd8a508e19c6bb847a98de6b320c0e51b14628971",
 }
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--platform", choices=HASHES, required=True)
