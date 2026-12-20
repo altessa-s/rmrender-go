@@ -6,7 +6,7 @@
 //
 // A digest of every file under internal/clib, which holds:
 //
-//   rmrender-lib v1.6.2-7-g5623a21 5623a21dbf6bdc7709ae3e110b9fed1aa36a251c
+//   rmrender-lib v1.6.3 191d0cecf6eb5d24b8cfc4ad9f587e76ec807143
 //   rmlines-lib v1.2.1 3cee19f68fa50ac95285fdb5b8c3f42d031eb351
 //   rmdoc-lib v1.2.0 d3a839df42af1c0ea12cbbb3d9a43b25764cce1d
 //   rmmarks-lib v1.1.3 db96865f336548b9c5e53fa4519a7773a67b6240
@@ -18,6 +18,6 @@
 #ifndef RMRENDER_GO_CLIB_DIGEST_H
 #define RMRENDER_GO_CLIB_DIGEST_H
 
-#define RMRENDER_GO_CLIB_DIGEST "49872d1ee486e0547f67ec99b76ddd3d3ed711db2f966d21ed98fd239657a56e"
+#define RMRENDER_GO_CLIB_DIGEST "40e2963fdce66b1c8f76d75c5dcb8e3339f9e7d814dbcfc6034873cdd28fe987"
 
 #endif
