@@ -28,10 +28,12 @@ const imagePage = "Image_placed.rm"
 // loadAuthored answers a page written for these tests.
 func loadAuthored(t testing.TB, name string) []byte {
 	t.Helper()
+
 	data, err := os.ReadFile(filepath.Join("testdata", "authored", name))
 	if err != nil {
 		t.Fatal(err)
 	}
+
 	return data
 }
 
@@ -41,16 +43,19 @@ func pictureFS() fstest.MapFS {
 	for i := 0; i < len(img.Pix); i += 4 {
 		copy(img.Pix[i:], []byte{0xff, 0, 0, 0xff})
 	}
+
 	var b bytes.Buffer
 	if err := png.Encode(&b, img); err != nil {
 		panic(err)
 	}
+
 	return fstest.MapFS{"picture.png": {Data: b.Bytes()}}
 }
 
 // reds counts the opaque red pixels of img, which only the picture draws.
 func reds(img image.Image) int {
 	n := 0
+
 	b := img.Bounds()
 	for y := b.Min.Y; y < b.Max.Y; y++ {
 		for x := b.Min.X; x < b.Max.X; x++ {
@@ -60,6 +65,7 @@ func reds(img image.Image) int {
 			}
 		}
 	}
+
 	return n
 }
 
@@ -69,6 +75,7 @@ func reds(img image.Image) int {
 func TestPageImages(t *testing.T) {
 	page := loadAuthored(t, imagePage)
 	o := withFonts(t, rmrender.Options{Images: pictureFS()})
+
 	img, err := rmrender.PageImage(context.Background(), page, 0.25, o)
 	if err != nil {
 		t.Fatal(err)
@@ -77,10 +84,12 @@ func TestPageImages(t *testing.T) {
 	if n := reds(img); n < 90*65 {
 		t.Fatalf("%d red pixels, want the picture's 100 by 75", n)
 	}
+
 	svg, err := rmrender.PageSVG(context.Background(), page, o)
 	if err != nil {
 		t.Fatal(err)
 	}
+
 	if !bytes.Contains(svg, []byte("data:image/png;base64,")) {
 		t.Fatal("the SVG holds no PNG")
 	}
@@ -90,9 +99,11 @@ func TestPageImages(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+
 		if n := reds(img); n != 0 {
 			t.Fatalf("%d red pixels without the picture", n)
 		}
+
 		if inked(img) == 0 {
 			t.Fatal("the stroke was not drawn")
 		}
@@ -101,6 +112,7 @@ func TestPageImages(t *testing.T) {
 	failure := errors.New("no pictures today")
 	_, err = rmrender.PageImage(context.Background(), page, 0.25, withFonts(t, rmrender.Options{Images: failingFS{failure}}))
 	wantStatus(t, err, rmrender.StatusBackend)
+
 	if !errors.Is(err, failure) {
 		t.Fatalf("got %v, want the read's error as the cause", err)
 	}
@@ -111,27 +123,34 @@ func TestPageImages(t *testing.T) {
 func TestPageImageAbnormalExit(t *testing.T) {
 	page := loadAuthored(t, imagePage)
 	before := rmrender.LiveHandles()
+
 	func() {
 		defer func() {
 			if p := recover(); p != "boom" {
 				t.Fatalf("recovered %v, want the read's panic", p)
 			}
 		}()
+
 		_, _ = rmrender.PageImage(context.Background(), page, 0.25, withFonts(t, rmrender.Options{Images: panickingFS{}}))
 		t.Fatal("PageImage returned after its image read panicked")
 	}()
+
 	done := make(chan bool)
+
 	go func() {
 		returned := false
 		defer func() { done <- returned }()
+
 		_, _ = rmrender.PageImage(context.Background(), page, 0.25, withFonts(t, rmrender.Options{
 			Images: callbackFS{runtime.Goexit},
 		}))
 		returned = true
 	}()
+
 	if <-done {
 		t.Fatal("PageImage returned after its image read exited")
 	}
+
 	if got := rmrender.LiveHandles(); got != before {
 		t.Fatalf("live handles = %d, want %d", got, before)
 	}

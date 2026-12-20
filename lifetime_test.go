@@ -33,6 +33,7 @@ const (
 // writerFunc is an io.Writer of a function.
 type writerFunc func(p []byte) (int, error)
 
+// Write calls f with p.
 func (f writerFunc) Write(p []byte) (int, error) { return f(p) }
 
 // hookFS runs hook on its first read of a file whose name ends in suffix, then
@@ -44,10 +45,13 @@ type hookFS struct {
 	hook   func()
 }
 
+// Open runs the hook on the first open of a file whose name ends in the suffix, then opens name
+// from the wrapped file system.
 func (h *hookFS) Open(name string) (fs.File, error) {
 	if strings.HasSuffix(name, h.suffix) {
 		h.once.Do(h.hook)
 	}
+
 	return h.fsys.Open(name)
 }
 
@@ -56,11 +60,14 @@ func (h *hookFS) Open(name string) (fs.File, error) {
 // reports with t.Error, which may be called from any goroutine.
 func within(t *testing.T, limit time.Duration, f func()) {
 	t.Helper()
+
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
+
 		f()
 	}()
+
 	select {
 	case <-done:
 	case <-time.After(limit):
@@ -76,8 +83,10 @@ func closeAtEnd(t *testing.T, c io.Closer) {
 		done := make(chan struct{})
 		go func() {
 			defer close(done)
+
 			_ = c.Close()
 		}()
+
 		select {
 		case <-done:
 		case <-time.After(prompt):
@@ -89,28 +98,35 @@ func closeAtEnd(t *testing.T, c io.Closer) {
 // openFonts loads the bundled fonts, closed when the test ends.
 func openFonts(t *testing.T) *rmrender.Fonts {
 	t.Helper()
+
 	f, err := rmrender.NewFonts(fonts.FS)
 	if err != nil {
 		t.Fatal(err)
 	}
+
 	closeAtEnd(t, f)
+
 	return f
 }
 
 // openLoose opens data, closed when the test ends as closeAtEnd closes.
 func openLoose(t *testing.T, data []byte) *rmrender.Document {
 	t.Helper()
+
 	d, err := rmrender.OpenDocument(data, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
+
 	closeAtEnd(t, d)
+
 	return d
 }
 
 // counts are the C objects and callback handles not yet released.
 type counts struct{ documents, fonts, handles int64 }
 
+// live returns how many documents, font sets and handles are still alive.
 func live() counts {
 	return counts{rmrender.LiveDocuments(), rmrender.LiveFonts(), rmrender.LiveHandles()}
 }
@@ -118,6 +134,7 @@ func live() counts {
 // wantLive fails the test unless the counts are back at before.
 func wantLive(t *testing.T, before counts) {
 	t.Helper()
+
 	if got := live(); got != before {
 		t.Fatalf("live documents, fonts and handles = %+v, want %+v", got, before)
 	}
@@ -126,6 +143,7 @@ func wantLive(t *testing.T, before counts) {
 // wantClosed fails the test unless err is the refusal of a closed object.
 func wantClosed(t *testing.T, err error) {
 	t.Helper()
+
 	if !errors.Is(err, rmrender.ErrInvalidArgument) {
 		t.Fatalf("got %v, want a refusal as closed", err)
 	}
@@ -134,6 +152,7 @@ func wantClosed(t *testing.T, err error) {
 // wantDeadline fails the test unless err is a call ended by its deadline.
 func wantDeadline(t *testing.T, err error) {
 	t.Helper()
+
 	if !errors.Is(err, rmrender.ErrCancelled) || !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("got %v, want the deadline's cancellation", err)
 	}
@@ -145,6 +164,7 @@ func wantDeadline(t *testing.T, err error) {
 func TestCloseFromCallback(t *testing.T) {
 	page := loadPage(t, linesPage)
 	imaged := loadAuthored(t, imagePage)
+
 	archive := notebook(t, "P Lines medium", page, page)
 	for _, c := range []struct {
 		name string
@@ -155,10 +175,12 @@ func TestCloseFromCallback(t *testing.T) {
 	}{
 		{"writer", func(d *rmrender.Document, f *rmrender.Fonts, closeIt func()) (any, error) {
 			var out bytes.Buffer
+
 			_, err := d.WritePDF(context.Background(), writerFunc(func(p []byte) (int, error) {
 				closeIt()
 				return out.Write(p)
 			}), rmrender.PDFFresh, &rmrender.Options{Fonts: f})
+
 			return out.Bytes(), err
 		}, func(t *testing.T, drawn any) { wantPDF(t, drawn.([]byte), 2) }},
 		{"document template read", func(d *rmrender.Document, f *rmrender.Fonts, closeIt func()) (any, error) {
@@ -171,6 +193,7 @@ func TestCloseFromCallback(t *testing.T) {
 		}},
 		{"lone page template read", func(_ *rmrender.Document, f *rmrender.Fonts, closeIt func()) (any, error) {
 			h := &hookFS{fsys: fstest.MapFS{}, suffix: ".template", hook: closeIt}
+
 			return rmrender.PagePDF(context.Background(), page, &rmrender.Options{
 				Fonts: f, Template: "P Lines medium", Templates: rmrender.NewTemplates(h),
 			})
@@ -187,10 +210,12 @@ func TestCloseFromCallback(t *testing.T) {
 		for _, which := range []string{"document", "fonts", "both"} {
 			t.Run(c.name+"/"+which, func(t *testing.T) {
 				before := live()
+
 				d, err := rmrender.OpenDocument(archive, nil)
 				if err != nil {
 					t.Fatal(err)
 				}
+
 				f, err := rmrender.NewFonts(fonts.FS)
 				if err != nil {
 					t.Fatal(err)
@@ -203,25 +228,35 @@ func TestCloseFromCallback(t *testing.T) {
 					if which != "fonts" {
 						_ = d.Close()
 					}
+
 					if which != "document" {
 						_ = f.Close()
 					}
+
 					closed = true
 				}
+
 				var drawn any
+
 				within(t, prompt, func() {
 					drawn, err = c.run(d, f, closeIt)
 				})
+
 				if err != nil {
 					t.Fatal(err)
 				}
+
 				if !closed {
 					t.Fatal("the callback did not run")
 				}
+
 				c.check(t, drawn)
+
 				_ = d.Close()
 				_ = f.Close()
+
 				wantLive(t, before)
+
 				_, err = d.PageImage(context.Background(), 0, 0.1, nil)
 				wantClosed(t, err)
 				_, err = rmrender.PagePNG(context.Background(), page, 0.1, &rmrender.Options{Fonts: f})
@@ -238,6 +273,7 @@ func TestCloseFromCallback(t *testing.T) {
 func TestRenderFromCallback(t *testing.T) {
 	page := loadPage(t, strokesPage)
 	archive := notebook(t, "P Lines medium", page)
+
 	for _, c := range []struct {
 		name string
 		// inner draws from the callback of a call on d with Fonts f.
@@ -272,22 +308,29 @@ func TestRenderFromCallback(t *testing.T) {
 				// A blank sheet, which needs no Fonts to draw.
 				other := openLoose(t, notebook(t, "", nil))
 				f := openFonts(t)
+
 				var inner error
+
 				ran := false
 				hook := func() {
 					ctx, cancel := context.WithTimeout(context.Background(), deadline)
 					defer cancel()
+
 					start := time.Now()
 					inner = c.inner(ctx, d, other, f)
 					ran = true
+
 					if took := time.Since(start); c.waits && took > 5*deadline {
 						t.Errorf("the inner call returned after %v for a deadline of %v", took, deadline)
 					}
 				}
+
 				within(t, prompt, func() {
 					var err error
+
 					if callback == "writer" {
 						var once sync.Once
+
 						_, err = d.WritePDF(context.Background(), writerFunc(func(p []byte) (int, error) {
 							once.Do(hook)
 							return len(p), nil
@@ -298,13 +341,16 @@ func TestRenderFromCallback(t *testing.T) {
 							Fonts: f, Templates: rmrender.NewTemplates(h),
 						})
 					}
+
 					if err != nil {
 						t.Error(err)
 					}
 				})
+
 				if !ran {
 					t.Fatal("the callback did not run")
 				}
+
 				if c.waits {
 					wantDeadline(t, inner)
 				} else if inner != nil {
@@ -325,25 +371,33 @@ func TestQueuedCallHonoursContext(t *testing.T) {
 	a := openLoose(t, notebook(t, "", page))
 	b := openLoose(t, notebook(t, "", page))
 	release := make(chan struct{})
+
 	var releasing sync.Once
+
 	letGo := func() { releasing.Do(func() { close(release) }) }
 	// The writer is let go at the latest after prompt, so that a call that
 	// waits for it instead of for its context fails the test instead of
 	// hanging it.
 	safety := time.AfterFunc(prompt, letGo)
 	defer safety.Stop()
+
 	started := make(chan struct{})
 	finished := make(chan error, 1)
+
 	go func() {
 		var once sync.Once
+
 		_, err := a.WritePDF(context.Background(), writerFunc(func(p []byte) (int, error) {
 			once.Do(func() { close(started) })
 			<-release
+
 			return len(p), nil
 		}), rmrender.PDFFresh, o)
 		finished <- err
 	}()
+
 	<-started
+
 	for _, c := range []struct {
 		name string
 		run  func(ctx context.Context) error
@@ -372,9 +426,11 @@ func TestQueuedCallHonoursContext(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), deadline)
 			defer cancel()
+
 			start := time.Now()
 			err := c.run(ctx)
 			took := time.Since(start)
+
 			wantDeadline(t, err)
 			// A small multiple of the deadline, far below the time the
 			// writer ahead of it is held for.
@@ -387,12 +443,15 @@ func TestQueuedCallHonoursContext(t *testing.T) {
 	// A call with no context waits for its turn, and a Close ends the wait.
 	waiting := make(chan error, 1)
 	go func() { waiting <- a.CheckPage(0) }()
+
 	select {
 	case err := <-waiting:
 		t.Fatalf("CheckPage did not wait: %v", err)
 	case <-time.After(deadline):
 	}
+
 	within(t, prompt, func() { _ = a.Close() })
+
 	select {
 	case err := <-waiting:
 		wantClosed(t, err)
@@ -401,6 +460,7 @@ func TestQueuedCallHonoursContext(t *testing.T) {
 	}
 
 	letGo()
+
 	select {
 	case err := <-finished:
 		if err != nil {
@@ -409,6 +469,7 @@ func TestQueuedCallHonoursContext(t *testing.T) {
 	case <-time.After(prompt):
 		t.Fatal("the slow export did not finish")
 	}
+
 	if _, err := b.PageImage(context.Background(), 0, 0.1, o); err != nil {
 		t.Fatal(err)
 	}
@@ -421,26 +482,35 @@ func TestCloseRacesRenders(t *testing.T) {
 	page := loadPage(t, linesPage)
 	archive := notebook(t, "P Lines medium", page, page)
 	before := live()
+
 	for round := range 20 {
 		f, err := rmrender.NewFonts(fonts.FS)
 		if err != nil {
 			t.Fatal(err)
 		}
+
 		d, err := rmrender.OpenDocument(archive, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
+
 		o := &rmrender.Options{Fonts: f}
 		ctx, cancel := context.WithCancel(context.Background())
+
 		var wg sync.WaitGroup
+
 		start := make(chan struct{})
+
 		for g := range 6 {
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
+
 				<-start
+
 				for i := range 4 {
 					var err error
+
 					switch (g + i) % 6 {
 					case 0:
 						_, err = d.PageImage(ctx, i%d.Len(), 0.1, o)
@@ -455,36 +525,45 @@ func TestCloseRacesRenders(t *testing.T) {
 					case 5:
 						_, err = d.PageMarks(i%d.Len(), o)
 					}
+
 					if err != nil && !errors.Is(err, rmrender.ErrInvalidArgument) && !errors.Is(err, rmrender.ErrCancelled) {
 						t.Errorf("round %d: %v", round, err)
 					}
 				}
 			}()
 		}
+
 		close(start)
 		time.Sleep(time.Duration(round%4) * time.Millisecond)
+
 		if round%3 == 0 {
 			cancel()
 		}
+
 		for range 3 {
 			wg.Add(2)
 			go func() {
 				defer wg.Done()
+
 				_ = d.Close()
 			}()
 			go func() {
 				defer wg.Done()
+
 				_ = f.Close()
 			}()
 		}
+
 		wg.Wait()
 		cancel()
+
 		_, err = d.PageImage(context.Background(), 0, 0.1, nil)
 		wantClosed(t, err)
 		_, err = rmrender.PagePNG(context.Background(), page, 0.1, o)
 		wantClosed(t, err)
 		wantClosed(t, d.CheckPage(0))
 	}
+
 	wantLive(t, before)
 }
 
@@ -493,7 +572,9 @@ func TestCloseRacesRenders(t *testing.T) {
 func TestFailingCallsLeakNothing(t *testing.T) {
 	page := loadPage(t, strokesPage)
 	archive := notebook(t, "", page)
+
 	settle()
+
 	goroutines := runtime.NumGoroutine()
 	before := live()
 
@@ -501,15 +582,19 @@ func TestFailingCallsLeakNothing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+
 	d, err := rmrender.OpenDocument(archive, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
+
 	o := &rmrender.Options{Fonts: f}
 	cancelled, cancel := context.WithCancel(context.Background())
 	cancel()
+
 	bad := &rmrender.Options{Fonts: f, Limits: &rmrender.Limits{MaximumPoints: 1}}
 	failing := errors.New("writer failed")
+
 	for range 1000 {
 		_, _ = d.PageImage(cancelled, 0, 0.1, o)
 		_, _, _ = d.PDF(cancelled, rmrender.PDFFresh, o)
@@ -520,15 +605,19 @@ func TestFailingCallsLeakNothing(t *testing.T) {
 		_, _ = rmrender.PagePNG(cancelled, page, 0.1, o)
 		_, _ = rmrender.PagePNG(context.Background(), page, 0.1, bad)
 	}
+
 	_ = d.Close()
 	_ = f.Close()
+
 	for range 1000 {
 		_, _ = d.PageImage(context.Background(), 0, 0.1, o)
 		_, _ = rmrender.PagePNG(context.Background(), page, 0.1, o)
 		_ = d.CheckPage(0)
 	}
+
 	wantLive(t, before)
 	settle()
+
 	if got := runtime.NumGoroutine(); got > goroutines {
 		t.Fatalf("%d goroutines, %d before", got, goroutines)
 	}
@@ -550,34 +639,44 @@ func TestAbnormalExitAfterCloseFromCallback(t *testing.T) {
 	page := loadPage(t, linesPage)
 	imaged := loadAuthored(t, imagePage)
 	archive := notebook(t, "P Lines medium", page)
+
 	for _, callback := range []string{"writer", "template", "image"} {
 		for _, exit := range []string{"panic", "goexit"} {
 			t.Run(callback+"/"+exit, func(t *testing.T) {
 				before := live()
+
 				d, err := rmrender.OpenDocument(archive, nil)
 				if err != nil {
 					t.Fatal(err)
 				}
+
 				f, err := rmrender.NewFonts(fonts.FS)
 				if err != nil {
 					t.Fatal(err)
 				}
+
 				stop := func() {
 					_ = d.Close()
 					_ = f.Close()
+
 					if exit == "panic" {
 						panic("stop")
 					}
+
 					runtime.Goexit()
 				}
 				o := &rmrender.Options{Fonts: f}
+
 				var recovered any
+
 				returned := false
+
 				within(t, prompt, func() {
 					done := make(chan struct{})
 					go func() {
 						defer close(done)
 						defer func() { recovered = recover() }()
+
 						switch callback {
 						case "writer":
 							_, _ = d.WritePDF(context.Background(), callbackWriter{stop}, rmrender.PDFFresh, o)
@@ -588,20 +687,27 @@ func TestAbnormalExitAfterCloseFromCallback(t *testing.T) {
 							o.Images = &hookFS{fsys: pictureFS(), suffix: ".png", hook: stop}
 							_, _ = rmrender.PageImage(context.Background(), imaged, 0.1, o)
 						}
+
 						returned = true
 					}()
+
 					<-done
 				})
+
 				if returned {
 					t.Fatal("the call returned after the callback's abnormal exit")
 				}
+
 				if exit == "panic" && recovered != "stop" {
 					t.Fatalf("recovered %v, want the callback's panic", recovered)
 				}
+
 				if exit == "goexit" && recovered != nil {
 					t.Fatalf("recovered %v after Goexit", recovered)
 				}
+
 				wantLive(t, before)
+
 				_, err = d.PageImage(context.Background(), 0, 0.1, nil)
 				wantClosed(t, err)
 			})
@@ -614,16 +720,21 @@ func TestAbnormalExitAfterCloseFromCallback(t *testing.T) {
 func TestWritePDFCancelledDuringTheLastWrite(t *testing.T) {
 	d := openDocument(t, notebook(t, "", loadPage(t, strokesPage)))
 	o := withFonts(t, rmrender.Options{})
+
 	want, _, err := d.PDF(context.Background(), rmrender.PDFFresh, o)
 	if err != nil {
 		t.Fatal(err)
 	}
+
 	if len(want) >= rmrender.OutputPiece {
 		t.Fatalf("the fixture's PDF is %d bytes, not one piece", len(want))
 	}
+
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+
 	var got bytes.Buffer
+
 	_, err = d.WritePDF(ctx, writerFunc(func(p []byte) (int, error) {
 		cancel()
 		return got.Write(p)
@@ -631,9 +742,11 @@ func TestWritePDFCancelledDuringTheLastWrite(t *testing.T) {
 	if err != nil {
 		t.Fatalf("got %v, want the whole file and no error", err)
 	}
+
 	if ctx.Err() == nil {
 		t.Fatal("the writer was not called")
 	}
+
 	if !bytes.Equal(blankVolatile(got.Bytes()), blankVolatile(want)) {
 		t.Fatal("the file written differs from PDF's")
 	}

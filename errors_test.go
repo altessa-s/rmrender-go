@@ -15,6 +15,7 @@ import (
 // The statuses are the C library's, in its order and with its words.
 func TestStatusNames(t *testing.T) {
 	want := []string{"ok", "invalid argument", "out of memory", "limit exceeded", "unsupported feature", "backend failed", "cancelled"}
+
 	statuses := []rmrender.Status{rmrender.StatusOK, rmrender.StatusInvalidArgument, rmrender.StatusOutOfMemory,
 		rmrender.StatusLimit, rmrender.StatusUnsupported, rmrender.StatusBackend, rmrender.StatusCancelled}
 	for i, s := range statuses {
@@ -22,6 +23,7 @@ func TestStatusNames(t *testing.T) {
 			t.Errorf("status %d is %q, want %d %q", s, s, i, want[i])
 		}
 	}
+
 	for _, s := range []rmrender.Status{-1, 7, 1 << 40} {
 		if s.String() != "unknown status" {
 			t.Errorf("status %d is %q", int(s), s)
@@ -29,6 +31,7 @@ func TestStatusNames(t *testing.T) {
 	}
 }
 
+// TestErrorText pins the text of an Error with and without a message or cause, and of a nil Error.
 func TestErrorText(t *testing.T) {
 	cause := errors.New("disk on fire")
 	for _, c := range []struct {
@@ -47,12 +50,16 @@ func TestErrorText(t *testing.T) {
 	}
 }
 
+// TestErrorsIs pins that errors.Is matches an Error by status and by its cause, and that a nil
+// Error matches nothing.
 func TestErrorsIs(t *testing.T) {
 	cause := errors.New("cause")
+
 	err := fmt.Errorf("drawing: %w", &rmrender.Error{Status: rmrender.StatusUnsupported, Message: "x", Err: cause})
 	if !errors.Is(err, rmrender.ErrUnsupported) || errors.Is(err, rmrender.ErrLimit) || !errors.Is(err, cause) {
 		t.Fatal("errors.Is does not match by status and cause")
 	}
+
 	var nilError *rmrender.Error
 	if nilError.Is(rmrender.ErrLimit) || rmrender.ErrLimit.Is(nilError) || nilError.Unwrap() != nil {
 		t.Fatal("a nil *Error matches")

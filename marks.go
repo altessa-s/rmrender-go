@@ -87,6 +87,7 @@ func marksOf(v *C.rmm_marked_page) (*Marks, error) {
 	return m, nil
 }
 
+// bandOf converts a C mark band to a Band.
 func bandOf(b C.rmm_mark_band) (Band, error) {
 	item, err := goText(b.item.bytes, b.item.length, "band item")
 	return Band{

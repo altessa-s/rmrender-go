@@ -13,8 +13,8 @@ import (
 	"github.com/altessa-s/rmrender-go"
 )
 
-// CoreGraphics always draws grain PDFGrainMask's way, the zero value's:
-// PDFGrainGroup draws the same.
+// TestPDFGrainIsIgnoredByCoreGraphics pins that CoreGraphics always draws grain the PDFGrainMask way, the zero value's,
+// so PDFGrainGroup produces the same PDF.
 func TestPDFGrainIsIgnoredByCoreGraphics(t *testing.T) {
 	zeroPage, zeroDocument := grainPDFs(t, 0)
 	for _, grain := range []rmrender.PDFGrain{rmrender.PDFGrainMask, rmrender.PDFGrainGroup} {
@@ -32,11 +32,13 @@ func samePDF(a, b []byte) bool {
 	if len(a) != len(b) {
 		return false
 	}
+
 	end := len(a)
 	for _, key := range []string{"/Producer", "/CreationDate", "/ModDate"} {
 		if i := bytes.Index(a, []byte(key)); i >= 0 {
 			end = min(end, i)
 		}
 	}
+
 	return bytes.Equal(a[:end], b[:end])
 }

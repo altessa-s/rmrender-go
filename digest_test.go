@@ -24,12 +24,16 @@ import (
 // "a" sorts before "a-b", though "/" sorts after "-".
 func clibDigest(t *testing.T) string {
 	t.Helper()
+
 	const root = "internal/clib"
+
 	var paths [][]string
+
 	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
+
 		if entry.IsDir() {
 			return nil
 		}
@@ -38,26 +42,35 @@ func clibDigest(t *testing.T) string {
 		if !entry.Type().IsRegular() {
 			return fmt.Errorf("%s is not a regular file", path)
 		}
+
 		relative, err := filepath.Rel(root, path)
 		if err != nil {
 			return err
 		}
+
 		paths = append(paths, strings.Split(filepath.ToSlash(relative), "/"))
+
 		return nil
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
+
 	slices.SortFunc(paths, slices.Compare)
+
 	h := sha256.New()
+
 	for _, parts := range paths {
 		relative := strings.Join(parts, "/")
+
 		data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(relative)))
 		if err != nil {
 			t.Fatal(err)
 		}
+
 		fmt.Fprintf(h, "%x %s\n", sha256.Sum256(data), relative)
 	}
+
 	return fmt.Sprintf("%x", h.Sum(nil))
 }
 
@@ -72,6 +85,7 @@ func TestVendoredDigest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+
 	want := fmt.Sprintf(`#define RMRENDER_GO_CLIB_DIGEST "%s"`, clibDigest(t))
 	if !strings.Contains(string(header), want) {
 		t.Fatalf("clib_digest.h does not hold the digest of internal/clib: want %s; re-run scripts/vendor.py", want)

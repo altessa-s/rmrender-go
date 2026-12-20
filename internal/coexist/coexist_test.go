@@ -17,19 +17,24 @@ import (
 	"github.com/altessa-s/rmdoc-go"
 	"github.com/altessa-s/rmlines-go"
 	"github.com/altessa-s/rmmarks-go"
+
 	"github.com/altessa-s/rmrender-go"
 	"github.com/altessa-s/rmrender-go/fonts"
 )
 
+// TestOneProgram links rmlines-go, rmdoc-go and rmrender-go into one program, which must each carry its own C library without a clash.
+// It parses a sample page, packs an archive, then opens and renders it to read its marks and write a PDF.
 func TestOneProgram(t *testing.T) {
 	page, err := os.ReadFile("../../testdata/pages/Wikipedia_highlighted_p1.rm")
 	if err != nil {
 		t.Fatal(err)
 	}
+
 	parsed, err := rmlines.Parse(page)
 	if err != nil {
 		t.Fatal(err)
 	}
+
 	if len(parsed.Highlights) == 0 {
 		t.Fatal("rmlines-go read no highlights")
 	}
@@ -47,18 +52,22 @@ func TestOneProgram(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer f.Close()
+
 	doc, err := rmrender.OpenDocument(archive, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer doc.Close()
+
 	marks, err := doc.PageMarks(0, &rmrender.Options{Fonts: f})
 	if err != nil {
 		t.Fatal(err)
 	}
+
 	if len(marks.Highlights) != len(parsed.Highlights) {
 		t.Fatalf("rmrender-go found %d highlights, rmlines-go %d", len(marks.Highlights), len(parsed.Highlights))
 	}
+
 	if _, _, err := doc.PDF(context.Background(), rmrender.PDFFresh, &rmrender.Options{Fonts: f}); err != nil {
 		t.Fatal(err)
 	}
@@ -67,6 +76,7 @@ func TestOneProgram(t *testing.T) {
 	for _, h := range marks.Highlights {
 		boxes = append(boxes, rmmarks.PageBox{X0: h.Band.Box.X0, Y0: h.Band.Box.Y0, X1: h.Band.Box.X1, Y1: h.Band.Box.Y1})
 	}
+
 	if _, err := rmmarks.PassagesFromReading(boxes, nil); err != nil {
 		t.Fatal(err)
 	}

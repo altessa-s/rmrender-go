@@ -16,11 +16,13 @@ import (
 	"github.com/altessa-s/rmrender-go"
 )
 
+// documentExport is one way of writing a document, under the name the test reports it by.
 type documentExport struct {
 	name string
 	run  func(context.Context, *rmrender.Options) error
 }
 
+// documentExports lists every way d can be written, so a test can run them all.
 func documentExports(d *rmrender.Document) []documentExport {
 	var exports []documentExport
 	for _, mode := range []struct {
@@ -42,12 +44,15 @@ func documentExports(d *rmrender.Document) []documentExport {
 			}},
 		)
 	}
+
 	return append(exports, documentExport{"svg", func(ctx context.Context, o *rmrender.Options) error {
 		_, _, err := d.SVG(ctx, o)
 		return err
 	}})
 }
 
+// TestOptionsProgressWiring pins that setting and clearing Options.Progress turns the native
+// progress hook on and off, and that nil options leave it off.
 func TestOptionsProgressWiring(t *testing.T) {
 	o := &rmrender.Options{}
 	for _, step := range []struct {
@@ -66,10 +71,12 @@ func TestOptionsProgressWiring(t *testing.T) {
 			} else {
 				o.Progress = nil
 			}
+
 			request, callback, err := rmrender.OptionsProgress(step.opts)
 			if err != nil {
 				t.Fatal(err)
 			}
+
 			if request != step.on || callback != step.on {
 				t.Fatalf("request.progress = %t, C options.progress != NULL = %t, want both %t", request, callback, step.on)
 			}
@@ -83,13 +90,17 @@ func progressDocuments(t *testing.T) []*rmrender.Document {
 	t.Helper()
 	page := loadPage(t, strokesPage)
 	notes := openDocument(t, notebook(t, "", page, nil, page, nil, page))
+
 	pdf, _, err := notes.PDF(context.Background(), rmrender.PDFFresh, withFonts(t, rmrender.Options{}))
 	if err != nil {
 		t.Fatal(err)
 	}
+
 	return []*rmrender.Document{notes, openDocument(t, imported(t, pdf, page))}
 }
 
+// TestDocumentProgress pins that every export reports progress from 1 up to the page total, which
+// MaximumPages can lower.
 func TestDocumentProgress(t *testing.T) {
 	for i, d := range progressDocuments(t) {
 		for _, export := range documentExports(d) {
@@ -99,28 +110,36 @@ func TestDocumentProgress(t *testing.T) {
 					if maximum != 0 {
 						total = maximum
 					}
+
 					var got []int
+
 					o := withFonts(t, rmrender.Options{MaximumPages: maximum, PDFRasterDPI: 36, Progress: func(completed, n int) {
 						if n != total {
 							t.Errorf("total = %d, want %d", n, total)
 						}
+
 						got = append(got, completed)
 					}})
+
 					err := export.run(context.Background(), o)
 					if i == 1 && maximum != 0 && strings.HasPrefix(export.name, "preserving/") {
 						// Preserving an imported PDF cannot change its page count.
 						if !errors.Is(err, rmrender.ErrUnsupported) || !slices.Equal(got, []int{0}) {
 							t.Fatalf("preserving refusal: progress = %v, error = %v", got, err)
 						}
+
 						return
 					}
+
 					if err != nil {
 						t.Fatal(err)
 					}
+
 					want := make([]int, total+1)
 					for n := range want {
 						want[n] = n
 					}
+
 					if !slices.Equal(got, want) {
 						t.Fatalf("progress = %v, want %v", got, want)
 					}
@@ -129,6 +148,7 @@ func TestDocumentProgress(t *testing.T) {
 					if err := export.run(context.Background(), o); err != nil {
 						t.Fatal(err)
 					}
+
 					if !slices.Equal(got, want) {
 						t.Fatalf("nil Progress made calls: %v", got)
 					}
@@ -146,30 +166,39 @@ type delayedAfterFuncContext struct{ context.Context }
 // this context's AfterFunc method instead of registering with the parent.
 func (delayedAfterFuncContext) Value(any) any { return nil }
 
+// AfterFunc registers f on the parent context but holds it back until the returned stop function has run.
 func (c delayedAfterFuncContext) AfterFunc(f func()) func() bool {
 	release := make(chan struct{})
 	stop := context.AfterFunc(c.Context, func() {
 		<-release
 		f()
 	})
+
 	return func() bool {
 		stopped := stop()
+
 		close(release)
+
 		return stopped
 	}
 }
 
+// TestDocumentProgressCancellation cancels from the progress callback and pins that each export
+// then stops and reports ErrCancelled.
 func TestDocumentProgressCancellation(t *testing.T) {
 	for i, d := range progressDocuments(t) {
 		for _, export := range documentExports(d) {
 			t.Run(fmt.Sprintf("document%d/%s", i, export.name), func(t *testing.T) {
 				ctx, cancel := context.WithCancel(context.Background())
 				defer cancel()
+
 				var got []int
+
 				o := withFonts(t, rmrender.Options{PDFRasterDPI: 36, Progress: func(completed, total int) {
 					if total != d.Len() {
 						t.Errorf("total = %d, want %d", total, d.Len())
 					}
+
 					got = append(got, completed)
 					if completed == 1 {
 						cancel()
@@ -184,9 +213,11 @@ func TestDocumentProgressCancellation(t *testing.T) {
 				if !finished && (!errors.Is(err, context.Canceled) || !errors.Is(err, rmrender.ErrCancelled)) {
 					t.Fatalf("progress = %v, cancellation = %v", got, err)
 				}
+
 				if len(got) < 2 || len(got) > d.Len()+1 {
 					t.Fatalf("progress is not a cancelled prefix: %v", got)
 				}
+
 				for completed, n := range got {
 					if n != completed {
 						t.Fatalf("progress is not an ordered prefix: %v", got)
@@ -201,16 +232,22 @@ func TestDocumentProgressCancellation(t *testing.T) {
 			t.Run(fmt.Sprintf("document%d/%s/delayed AfterFunc", i, export.name), func(t *testing.T) {
 				ctx, cancel := context.WithCancel(context.Background())
 				defer cancel()
+
 				before := rmrender.NativeProgressReports()
+
 				var got []int
+
 				o := withFonts(t, rmrender.Options{PDFRasterDPI: 36, Progress: func(completed, _ int) {
 					got = append(got, completed)
+
 					cancel()
 				}})
+
 				err := export.run(delayedAfterFuncContext{ctx}, o)
 				if !errors.Is(err, context.Canceled) || !errors.Is(err, rmrender.ErrCancelled) {
 					t.Fatalf("progress = %v, cancellation = %v", got, err)
 				}
+
 				if reports := rmrender.NativeProgressReports() - before; reports != 1 || !slices.Equal(got, []int{0}) {
 					t.Fatalf("native reports = %d, progress = %v, want only the initial report", reports, got)
 				}
@@ -219,20 +256,25 @@ func TestDocumentProgressCancellation(t *testing.T) {
 	}
 }
 
+// TestDocumentProgressFailedPage pins that when one page fails, each export returns ErrBackend
+// after the progress it had reported.
 func TestDocumentProgressFailedPage(t *testing.T) {
 	d := openDocument(t, notebook(t, "", []byte("bad page"), nil, nil))
 	for _, export := range documentExports(d) {
 		t.Run(export.name, func(t *testing.T) {
 			var got []int
+
 			o := &rmrender.Options{Progress: func(completed, total int) {
 				if total != 3 {
 					t.Errorf("total = %d, want 3", total)
 				}
+
 				got = append(got, completed)
 			}}
 			if err := export.run(context.Background(), o); !errors.Is(err, rmrender.ErrBackend) {
 				t.Fatalf("failed page: %v", err)
 			}
+
 			if !slices.Equal(got, []int{0}) {
 				t.Fatalf("failed page reported completion: %v", got)
 			}

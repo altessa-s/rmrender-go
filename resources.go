@@ -80,6 +80,8 @@ func (f *Fonts) Close() error {
 	return nil
 }
 
+// bundled is the embedded template tree.
+//
 //go:embed internal/clib/rmrender/resources/templates
 var bundled embed.FS
 

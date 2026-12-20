@@ -20,13 +20,16 @@ func TestCommittedPagesAreReproduced(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+
 			got, err := page()
 			if err != nil {
 				t.Fatal(err)
 			}
+
 			if !bytes.Equal(got, want) {
 				t.Fatalf("the generator writes %d bytes that differ from the committed %d", len(got), len(want))
 			}
+
 			again, err := page()
 			if err != nil || !bytes.Equal(again, got) {
 				t.Fatalf("a second run differs: %v", err)

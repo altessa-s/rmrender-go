@@ -49,11 +49,14 @@ func linkedSymbols(t *testing.T) []string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "symbols.test")
 	cmd := exec.Command(goTool(), "test", "-c", "-tags="+testTags, "-ldflags=-s=false -w=false", "-o", path, ".")
+
 	cmd.Dir = packageDir(t)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("building the test binary in %s: %v\n%s", cmd.Dir, err, out)
 	}
+
 	var names []string
+
 	switch runtime.GOOS {
 	case "darwin":
 		f, err := macho.Open(path)
@@ -61,9 +64,11 @@ func linkedSymbols(t *testing.T) []string {
 			t.Fatal(err)
 		}
 		defer f.Close()
+
 		if f.Symtab == nil {
 			t.Fatal("the test binary has no symbol table")
 		}
+
 		for _, s := range f.Symtab.Syms {
 			// Defined in a section of this file, and external or private
 			// external; a static symbol carries neither bit.
@@ -78,14 +83,17 @@ func linkedSymbols(t *testing.T) []string {
 			t.Fatal(err)
 		}
 		defer f.Close()
+
 		syms, err := f.Symbols()
 		if err != nil {
 			t.Fatalf("the test binary has no symbol table: %v", err)
 		}
+
 		for _, s := range syms {
 			// A hidden symbol is local in the linked executable but keeps
 			// its hidden visibility, which tells it from a static one.
 			bind := elf.ST_BIND(s.Info)
+
 			hidden := bind == elf.STB_LOCAL && elf.ST_VISIBILITY(s.Other) == elf.STV_HIDDEN
 			if s.Section != elf.SHN_UNDEF && (bind == elf.STB_GLOBAL || bind == elf.STB_WEAK || hidden) {
 				names = append(names, s.Name)
@@ -97,9 +105,11 @@ func linkedSymbols(t *testing.T) []string {
 			t.Fatal(err)
 		}
 		defer f.Close()
+
 		if len(f.Symbols) == 0 {
 			t.Fatal("the test binary has no symbol table")
 		}
+
 		for _, s := range f.Symbols {
 			// External (storage class 2) and defined in a section of
 			// this file; x86-64 and arm64 COFF names carry no leading
@@ -111,6 +121,7 @@ func linkedSymbols(t *testing.T) []string {
 	default:
 		t.Skip("no symbol reader for " + runtime.GOOS)
 	}
+
 	return names
 }
 
@@ -127,6 +138,7 @@ func goTool() string {
 			return tool
 		}
 	}
+
 	return "go"
 }
 
@@ -135,12 +147,15 @@ func goTool() string {
 // there.
 func packageDir(t *testing.T) string {
 	t.Helper()
+
 	_, file, _, ok := runtime.Caller(0)
+
 	dir := filepath.Dir(file)
 	if !ok || !filepath.IsAbs(file) || !fileExists(filepath.Join(dir, "symbols_test.go")) {
 		t.Fatalf("the package sources are not at %q, where this test binary was built from: "+
 			"the test builds the package from source, so run it beside its source tree", dir)
 	}
+
 	return dir
 }
 
@@ -156,17 +171,20 @@ func fileExists(path string) bool {
 // did not rename would show here under its own name.
 func TestVendoredSymbolsArePrefixed(t *testing.T) {
 	renamed := 0
+
 	for _, name := range linkedSymbols(t) {
 		if strings.HasPrefix(name, "rmrgo_rm") {
 			renamed++
 			continue
 		}
+
 		for _, prefix := range []string{"rm_", "rmd_", "rmm_", "rmr_"} {
 			if strings.HasPrefix(name, prefix) {
 				t.Errorf("%s is linked under its own name", name)
 			}
 		}
 	}
+
 	if renamed < 100 {
 		t.Fatalf("only %d renamed symbols found", renamed)
 	}

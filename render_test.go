@@ -10,11 +10,14 @@ import (
 	"testing"
 )
 
+// TestCancelFlagAllocationFailure pins that watchFlag fails with ErrOutOfMemory when the
+// cancellation flag cannot be allocated.
 func TestCancelFlagAllocationFailure(t *testing.T) {
 	stop, err := watchFlag(context.Background(), nil)
 	if stop != nil {
 		stop()
 	}
+
 	if !errors.Is(err, ErrOutOfMemory) {
 		t.Fatalf("missing cancellation flag: got %v, want ErrOutOfMemory", err)
 	}

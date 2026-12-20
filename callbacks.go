@@ -338,11 +338,14 @@ type callbackRunner struct {
 	stopped chan struct{}
 }
 
+// callbackResult is how a callback ended: whether it returned, and the value it panicked with if
+// it did not.
 type callbackResult struct {
 	returned   bool
 	panicValue any
 }
 
+// run runs fn on the runner's goroutine and reports whether it returned and what it panicked with.
 func (r *callbackRunner) run(fn func()) (bool, any) {
 	if r.jobs == nil {
 		r.jobs = make(chan func())
@@ -371,6 +374,7 @@ func (r *callbackRunner) run(fn func()) (bool, any) {
 	return answer.returned, answer.panicValue
 }
 
+// stop ends the runner's goroutine and waits for it to finish.
 func (r *callbackRunner) stop() {
 	if r.jobs != nil {
 		close(r.jobs)

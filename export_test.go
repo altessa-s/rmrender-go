@@ -17,6 +17,7 @@ var PDFPageCount = pdfPageCount
 func WriteOutput(w io.Writer, p []byte) error {
 	c := &call{}
 	defer c.callbacks.stop()
+
 	return (&output{w: w}).write(p, c.invoke)
 }
 
@@ -36,4 +37,5 @@ var OptionsProgress = optionsProgress
 // not yet been released.
 func LiveDocuments() int64 { return liveDocuments.Load() }
 
+// LiveFonts answers how many C font sets have not yet been released.
 func LiveFonts() int64 { return liveFonts.Load() }

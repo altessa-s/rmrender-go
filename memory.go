@@ -18,6 +18,7 @@ import (
 	"unsafe"
 )
 
+// maxInt is the largest value an int holds.
 const maxInt = math.MaxInt
 
 // goLength converts a C size to a Go int, refusing one past math.MaxInt.
@@ -69,6 +70,7 @@ func cText(s, what string) (*C.char, error) {
 	return C.CString(s), nil
 }
 
+// freeText releases a C string.
 func freeText(p *C.char) {
 	C.free(unsafe.Pointer(p))
 }
