@@ -8,6 +8,5 @@ Monochrome variable TrueType font from the official [Google Fonts repository](ht
 - SHA-256: `de6c18832938afc99caf132b39d6a30a19bac7f2e812e28db2535b4608d27551`.
 - License: SIL Open Font License 1.1; upstream `OFL.txt` is included as `NotoEmoji-OFL.txt`.
 
-Used by the Linux text backend as an optional isolated fallback. Apple/Swift
-font selection is unchanged. This font does not claim complete coverage of
+Used by the Cairo text backend as an optional isolated fallback. This font does not claim complete coverage of
 future Unicode emoji sequences or visual equivalence to Apple Emoji.

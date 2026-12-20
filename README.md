@@ -29,7 +29,7 @@ library in Finder.
   ```
 
   PDFium is not packaged by distributions. rmrender-lib's `fetch-pdfium.py`, vendored in this module, fetches a pinned, checksum-verified
-  build (`linux-x64`, `linux-arm64`, `mac-arm64`, `mac-x64`); its headers and library reach cgo through `CGO_CFLAGS` and `CGO_LDFLAGS`, with
+  build (`linux-x64`, `linux-arm64`, `mac-arm64`, `mac-x64`, `win-x64`, `win-arm64`); its headers and library reach cgo through `CGO_CFLAGS` and `CGO_LDFLAGS`, with
   an rpath so that the program finds `libpdfium.so` when it runs:
 
   ```sh
@@ -272,7 +272,7 @@ Whole-document PDF and SVG exports can report progress; see [Options.Progress] f
 
 [Options.Progress]: https://pkg.go.dev/github.com/altessa-s/rmrender-go#Options.Progress
 
-An **unreadable page** is one whose `.rm` file is in the archive but does not parse: truncated, malformed, or of a version the parser does not
+An unreadable page is one whose `.rm` file is in the archive but does not parse: truncated, malformed, or of a version the parser does not
 read. (A listed page without a `.rm` file is not one: the tablet writes none for a page nobody wrote on, and it is drawn as an empty page on its
 template.) `Options.Unreadable` says what every call of a `Document` does with it:
 
@@ -350,7 +350,7 @@ fmt.Println(string(head), report.RenderedPages, "pages")
 
 `PDFGrain` says how `PDF` and `PagePDF` draw grained ink, pencils, brushes and ballpoints, whose grain is a stencil clipped to the stroke.
 `PDFGrainMask`, the zero value, draws opaque ink's stencil straight onto the page; `PDFGrainGroup` wraps each grained stroke in a transparency
-group of its own, as the Cairo backend did up to 1.4.1, which doubles the PDF's size and draws the edges lighter in most viewers. Translucent
+group of its own, which doubles the PDF's size and draws the edges lighter in most viewers. Translucent
 ink is grouped either way. Only the Cairo backend tells them apart: CoreGraphics always draws the mask way, and its output is the same for both.
 
 ## SVG
@@ -546,15 +546,15 @@ binary's COFF table as well.
 
 ## Bindings
 
-- **[rmrender-lib](https://github.com/altessa-s/rmrender-lib)** — the C23 renderer these bindings compile.
-- **[rmrender-swift](https://github.com/altessa-s/rmrender-swift)** — the same renderer as a Swift package.
+- **[rmrender-lib](https://github.com/altessa-s/rmrender-lib)**: the C23 renderer these bindings compile.
+- **[rmrender-swift](https://github.com/altessa-s/rmrender-swift)**: the same renderer as a Swift package.
 
 ## See also
 
-- **[rmlines-go](https://github.com/altessa-s/rmlines-go)** — the `.rm` v6 page format for Go: pages, strokes, typed text and highlights, read and
+- **[rmlines-go](https://github.com/altessa-s/rmlines-go)**: the `.rm` v6 page format for Go: pages, strokes, typed text and highlights, read and
   written.
-- **[rmdoc-go](https://github.com/altessa-s/rmdoc-go)** — the `.rmdoc` container for Go: the archive a document and its pages travel in.
-- **[rmmarks-go](https://github.com/altessa-s/rmmarks-go)** — marked text for Go: which words a highlight covers, and how OCR from cropped strips
+- **[rmdoc-go](https://github.com/altessa-s/rmdoc-go)**: the `.rmdoc` container for Go: the archive a document and its pages travel in.
+- **[rmmarks-go](https://github.com/altessa-s/rmmarks-go)**: marked text for Go: which words a highlight covers, and how OCR from cropped strips
   returns to the page.
 
 ## Acknowledgements
@@ -564,7 +564,7 @@ developers who documented them.
 
 ## License
 
-MIT — see [LICENSE](LICENSE). The vendored C under `internal/clib/` is rmrender-lib, rmlines-lib, rmdoc-lib and rmmarks-lib, each under its own
+MIT, see [LICENSE](LICENSE). The vendored C under `internal/clib/` is rmrender-lib, rmlines-lib, rmdoc-lib and rmmarks-lib, each under its own
 MIT licence beside it; the miniz codec keeps its [MIT licence](internal/clib/rmdoc/miniz/LICENSE.txt), and generated Unicode tables carry the
 Unicode data licence (`internal/clib/*/UNICODE-LICENSE.txt`). The bundled Noto and EB Garamond fonts carry the SIL Open Font License
 (`fonts/*-OFL.txt`). The sample pages in `testdata/pages/` are under [their own MIT licence](testdata/pages/LICENSE).
