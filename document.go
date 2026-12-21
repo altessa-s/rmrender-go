@@ -14,6 +14,7 @@ import (
 	"errors"
 	"image"
 	"io"
+	"math"
 	"unsafe"
 )
 
@@ -132,7 +133,7 @@ func OpenDocument(data []byte, o *DocumentOptions) (*Document, error) {
 		if p.template_name != nil {
 			info.Template = C.GoString(p.template_name)
 		}
-		if p.has_source && uint64(p.source_page) < sources && uint64(p.source_page) <= maxInt {
+		if p.has_source && uint64(p.source_page) < sources && uint64(p.source_page) <= math.MaxInt {
 			info.SourcePage = int(p.source_page)
 		}
 		d.pages[i] = info

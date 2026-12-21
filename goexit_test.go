@@ -411,3 +411,37 @@ func TestCallbackFatal(t *testing.T) {
 		t.Fatalf("child = %v: %s", err, out)
 	}
 }
+
+// TestCallbackNilPanic pins that a writer that panics with nil, with panicnil enabled, has its
+// panic raised again in the caller rather than taken for runtime.Goexit, and leaks no handle.
+func TestCallbackNilPanic(t *testing.T) {
+	t.Setenv("GODEBUG", "panicnil=1")
+	d := openDocument(t, notebook(t, "", nil))
+	before := rmrender.LiveHandles()
+	recovered := false
+	done := make(chan struct{})
+
+	go func() {
+		defer close(done)
+
+		func() {
+			defer func() {
+				if p := recover(); p != nil {
+					t.Errorf("recovered %v, want nil", p)
+				}
+			}()
+
+			_, _ = d.WritePDF(context.Background(), callbackWriter{func() { panic(nil) }}, rmrender.PDFFresh, nil)
+
+			t.Error("WritePDF returned after panic")
+		}()
+		// A recovered nil panic resumes here. Goexit only runs defers.
+		recovered = true
+	}()
+
+	<-done
+
+	if !recovered || rmrender.LiveHandles() != before {
+		t.Fatalf("caller resumed = %t, live handles = %d, want true and %d", recovered, rmrender.LiveHandles(), before)
+	}
+}

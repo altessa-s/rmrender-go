@@ -65,3 +65,12 @@ func TestErrorsIs(t *testing.T) {
 		t.Fatal("a nil *Error matches")
 	}
 }
+
+// TestNilUnreadablePageError pins that a nil *UnreadablePageError spells a placeholder instead of
+// panicking.
+func TestNilUnreadablePageError(t *testing.T) {
+	var e *rmrender.UnreadablePageError
+	if got := e.Error(); got != "rmrender: <nil>" {
+		t.Fatalf("Error() = %q", got)
+	}
+}

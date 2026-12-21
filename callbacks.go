@@ -14,6 +14,7 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"math"
 	"runtime"
 	"runtime/cgo"
 	"strings"
@@ -79,11 +80,21 @@ func (c *call) invoke(fn func()) bool {
 	if c.panicked || c.exited {
 		return false
 	}
-	returned, p := c.callbacks.run(fn)
-	c.panicked = p != nil
-	c.panicValue = p
-	c.exited = !returned && p == nil
-	return returned
+
+	result := c.callbacks.run(fn)
+	c.panicked = result.panicked
+	c.panicValue = result.panicValue
+	// A panic(nil) under GODEBUG=panicnil=1 recovers as nil, so only the
+	// runner's own flag tells it from runtime.Goexit.
+	c.exited = !result.returned && !result.panicked
+
+	// A callback that ended the call's context stops C at once, without
+	// waiting for context.AfterFunc to be scheduled.
+	if c.ctx != nil && c.cancel != nil && c.ctx.Err() != nil {
+		C.rmrgo_flag_raise(c.cancel)
+	}
+
+	return result.returned
 }
 
 // run calls C with a handle to c, deleting the handle and unpinning what was
@@ -281,7 +292,7 @@ func rmrgoWrite(handle C.uintptr_t, bytes *C.uint8_t, size C.size_t) (status C.r
 //export rmrgoUnreadable
 func rmrgoUnreadable(handle C.uintptr_t, page C.size_t, _ C.rmr_status) {
 	c := cgo.Handle(handle).Value().(*call)
-	if uint64(page) <= uint64(maxInt) {
+	if uint64(page) <= uint64(math.MaxInt) {
 		c.unreadableCount++
 		c.lastUnreadable = int(page)
 	}
@@ -295,9 +306,10 @@ func rmrgoProgress(handle C.uintptr_t, completed, total C.size_t) {
 	c := cgo.Handle(handle).Value().(*call)
 	if c.progress != nil {
 		returned := c.invoke(func() { c.progress(int(completed), int(total)) })
-		// Do not wait for AfterFunc to be scheduled when the callback
-		// itself cancels the context; C may settle more pages at once.
-		if (!returned || c.ctx.Err() != nil) && c.cancel != nil {
+		// invoke has already raised the flag for a callback that ended the
+		// context; a callback that panicked or exited stops C the same way,
+		// since C may settle more pages at once.
+		if !returned && c.cancel != nil {
 			C.rmrgo_flag_raise(c.cancel)
 		}
 	}
@@ -329,49 +341,70 @@ func rmrgoImage(handle C.uintptr_t, name *C.char, length C.size_t, out *C.rmr_as
 	return C.RMR_OK
 }
 
-// callbackRunner reuses one goroutine for a call's reads, output and progress.
+// callbackRunner reuses one goroutine for a call's reads, output and progress callbacks.
 // Waiting for each answer keeps caller code synchronous without allowing it
 // to unwind a C frame. An abnormal answer ends the worker as well.
 type callbackRunner struct {
-	jobs    chan func()
+	// jobs carries each callback to the runner's goroutine; closing it ends
+	// the goroutine.
+	jobs chan func()
+	// answers carries back how each callback ended.
 	answers chan callbackResult
+	// stopped is closed once the runner's goroutine has finished.
 	stopped chan struct{}
 }
 
-// callbackResult is how a callback ended: whether it returned, and the value it panicked with if
-// it did not.
+// callbackResult is how one callback ended: whether it returned, whether it panicked, and the
+// value it panicked with.
 type callbackResult struct {
-	returned   bool
+	// returned is true when the callback returned normally.
+	returned bool
+	// panicked is true when it panicked, even with a nil value under
+	// GODEBUG=panicnil=1. Neither flag set means runtime.Goexit.
+	panicked bool
+	// panicValue is what it panicked with.
 	panicValue any
 }
 
-// run runs fn on the runner's goroutine and reports whether it returned and what it panicked with.
-func (r *callbackRunner) run(fn func()) (bool, any) {
+// run runs fn on the runner's goroutine, starting it on first use, and returns how fn ended.
+func (r *callbackRunner) run(fn func()) callbackResult {
 	if r.jobs == nil {
 		r.jobs = make(chan func())
 		r.answers = make(chan callbackResult)
+
 		r.stopped = make(chan struct{})
 		go func() {
 			defer close(r.stopped)
+
+			var failure callbackResult
+
 			finished := false
 			defer func() {
 				if !finished {
-					r.answers <- callbackResult{panicValue: recover()}
+					r.answers <- failure
 				}
 			}()
-			for fn := range r.jobs {
-				fn()
-				// Drop the closure before answering so borrowed data is not kept
-				// while the worker waits for its next piece.
-				fn = nil
-				r.answers <- callbackResult{returned: true}
-			}
-			finished = true
+
+			func() {
+				defer func() { failure.panicValue = recover() }()
+
+				for fn := range r.jobs {
+					fn()
+					fn = nil //nolint:ineffassign // Release borrowed captures before answering.
+
+					r.answers <- callbackResult{returned: true}
+				}
+
+				finished = true
+			}()
+			// Recovery resumes here even for panic(nil). Goexit skips this line.
+			failure.panicked = !finished
 		}()
 	}
+
 	r.jobs <- fn
-	answer := <-r.answers
-	return answer.returned, answer.panicValue
+
+	return <-r.answers
 }
 
 // stop ends the runner's goroutine and waits for it to finish.
