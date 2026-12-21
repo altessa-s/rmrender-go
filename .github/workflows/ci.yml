@@ -8,6 +8,9 @@ on:
   push:
     branches: [main, develop]
   pull_request:
+  # The re-vendor workflow starts CI on develop after its push, which by
+  # itself starts no workflow.
+  workflow_dispatch:
 
 permissions:
   contents: read

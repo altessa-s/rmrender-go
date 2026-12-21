@@ -522,6 +522,7 @@ same bytes.
 | `internal/clib/` | The vendored libraries, `rmrender/`, `rmlines/`, `rmdoc/` and `rmmarks/`, each with its sources, headers, licence and notices, and the commit of each in `VERSION`; rmrender-lib's templates and `fetch-pdfium.py` |
 | `internal/coexist/` | A module of its own that links this package with rmlines-go, rmdoc-go and rmmarks-go; `authored/` writes the pages of `testdata/authored/` with rmlines-go |
 | `scripts/vendor.py` | Re-vendors the four libraries from their checkouts and regenerates the wrappers and headers |
+| `.github/workflows/revendor.yml` | Runs daily: when one of the four libraries has a release tag newer than `VERSION`, vendors it, runs the tests and pushes the result to develop |
 | `testdata/pages/` | Sample `.rm` pages and a `.rmdoc` built from them, with their licence |
 | `testdata/authored/` | Pages written for the tests with rmlines-go's writer, such as one that places an image |
 

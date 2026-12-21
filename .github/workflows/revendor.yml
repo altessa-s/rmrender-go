@@ -1,0 +1,162 @@
+# Copyright 2026 ALTESSA SOLUTIONS INC.
+# Use of this source code is governed by an MIT-style license that can be
+# found in the LICENSE file.
+
+name: Re-vendor
+
+# Once a day, and on demand, compare each library internal/clib/VERSION
+# records with the newest release tag (vX.Y.Z) of its repository. When any
+# of the four has a newer release, it is vendored at that release, and the
+# others again at the commits already vendored, with scripts/vendor.py; the
+# result is vetted and tested here and pushed to develop as
+# github-actions[bot]. A push made with GITHUB_TOKEN starts no
+# workflow, so CI is then started on develop by hand. A library that is
+# already at or past its newest release does not count as newer.
+on:
+  schedule:
+    - cron: '41 4 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+jobs:
+  revendor:
+    name: Re-vendor the C libraries
+    # vendor.py reads the Apple backend's symbols, which needs macOS.
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: develop
+          path: module
+
+      - name: Compare with the newest releases
+        id: release
+        run: |
+          set -o pipefail
+          update=false
+          summary=()
+
+          for library in rmrender-lib rmlines-lib rmdoc-lib rmmarks-lib; do
+            latest=$(git ls-remote --tags --refs "https://github.com/altessa-s/$library.git" 'v*' \
+              | sed 's|.*refs/tags/||' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1)
+            vendored=$(awk -v l="$library" '$1 == l { print $2 }' module/internal/clib/VERSION)
+            echo "$library: vendored $vendored, newest release ${latest:-none}"
+
+            if [[ -z $latest ]]; then
+              echo "::error::$library has no release tag"
+              exit 1
+            fi
+
+            if [[ $latest != "$vendored" ]] &&
+              [[ $(printf '%s\n%s\n' "$vendored" "$latest" | sort -V | tail -1) == "$latest" ]]; then
+              update=true
+              summary+=("$library $latest")
+              echo "${library%-lib}=$latest" >> "$GITHUB_OUTPUT"
+            else
+              # No newer release: vendor the commit already vendored again.
+              awk -v l="$library" -v k="${library%-lib}" '$1 == l { print k "=" $3 }' \
+                module/internal/clib/VERSION >> "$GITHUB_OUTPUT"
+            fi
+          done
+
+          echo "update=$update" >> "$GITHUB_OUTPUT"
+          (IFS=,; echo "summary=${summary[*]}" | sed 's/,/, /g') >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.release.outputs.update == 'true'
+        with:
+          repository: altessa-s/rmrender-lib
+          ref: ${{ steps.release.outputs.rmrender }}
+          path: libraries/rmrender-lib
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.release.outputs.update == 'true'
+        with:
+          repository: altessa-s/rmlines-lib
+          ref: ${{ steps.release.outputs.rmlines }}
+          path: libraries/rmlines-lib
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.release.outputs.update == 'true'
+        with:
+          repository: altessa-s/rmdoc-lib
+          ref: ${{ steps.release.outputs.rmdoc }}
+          path: libraries/rmdoc-lib
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.release.outputs.update == 'true'
+        with:
+          repository: altessa-s/rmmarks-lib
+          ref: ${{ steps.release.outputs.rmmarks }}
+          path: libraries/rmmarks-lib
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: steps.release.outputs.update == 'true'
+        with:
+          go-version: stable
+          cache: false
+
+      # The Cairo backend's symbols are read too; its headers come from
+      # Homebrew and PDFium's from the SDK vendor.py fetches.
+      - name: Install Cairo
+        if: steps.release.outputs.update == 'true'
+        run: brew install cairo pango fontconfig harfbuzz gdk-pixbuf pkgconf
+
+      # Version in cgo.go names the vendored rmrender-lib release and the
+      # tests hold it to the library's header, so it moves with that tree.
+      - name: Vendor
+        if: steps.release.outputs.update == 'true'
+        working-directory: module
+        env:
+          RMRENDER: ${{ steps.release.outputs.rmrender }}
+        run: |
+          python3 scripts/vendor.py --rmrender ../libraries/rmrender-lib --rmlines ../libraries/rmlines-lib \
+            --rmdoc ../libraries/rmdoc-lib --rmmarks ../libraries/rmmarks-lib
+
+          if [[ $RMRENDER == v* ]]; then
+            perl -pi -e 's/^const Version = "[^"]+"/const Version = "$ENV{RMRENDER}"/ and s/"v/"/' cgo.go
+          fi
+
+      - name: Vet and test
+        if: steps.release.outputs.update == 'true'
+        working-directory: module
+        run: |
+          go vet ./...
+          go test -count=1 ./...
+          go -C internal/coexist test -count=1 ./...
+
+      - name: Push to develop and start CI
+        if: steps.release.outputs.update == 'true'
+        working-directory: module
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SUMMARY: ${{ steps.release.outputs.summary }}
+        run: |
+          git add -A
+
+          if git diff --cached --quiet; then
+            echo "nothing changed"
+            exit 0
+          fi
+
+          git -c user.name='github-actions[bot]' \
+            -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+            commit -q -m "build: vendor $SUMMARY"
+          git push origin HEAD:develop
+          gh workflow run ci.yml --ref develop
