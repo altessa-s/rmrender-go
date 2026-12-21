@@ -17,6 +17,7 @@ import (
 func TestPDFGrainGroupIsLargerOnCairo(t *testing.T) {
 	maskPage, maskDocument := grainPDFs(t, rmrender.PDFGrainMask)
 	groupPage, groupDocument := grainPDFs(t, rmrender.PDFGrainGroup)
+
 	if len(groupPage) <= len(maskPage) || len(groupDocument) <= len(maskDocument) {
 		t.Fatalf("group %d and %d bytes, mask %d and %d", len(groupPage), len(groupDocument), len(maskPage), len(maskDocument))
 	}
