@@ -9,6 +9,13 @@ on:
     branches: [main, develop]
   pull_request:
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   macos:
     name: macos / ${{ matrix.backend }}
@@ -23,9 +30,9 @@ jobs:
     env:
       CGO_ENABLED: "1"
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/setup-go@v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: stable
 
@@ -57,7 +64,7 @@ jobs:
         run: go -C internal/coexist test -count=1 ./...
 
   linux:
-    name: linux / ${{ matrix.arch }}
+    name: linux / ${{ matrix.arch }} / Go ${{ matrix.go }}
     runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
     # Debian 13 ships clang 19, the oldest clang that reads the vendored C23,
     # and the Cairo stack rmrender-lib is tested with.
@@ -67,6 +74,10 @@ jobs:
       fail-fast: false
       matrix:
         arch: [x64, arm64]
+        go: [stable]
+        # The oldest Go that go.mod allows, on one architecture.
+        include:
+          - { arch: x64, go: '1.24.x' }
     env:
       CGO_ENABLED: "1"
       CC: clang
@@ -78,11 +89,11 @@ jobs:
               libharfbuzz-dev libgdk-pixbuf-2.0-dev libfontconfig1-dev zlib1g-dev
           clang --version | head -1
 
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/setup-go@v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: stable
+          go-version: ${{ matrix.go }}
 
       - name: Fetch PDFium
         run: |
@@ -100,6 +111,7 @@ jobs:
         run: GOEXPERIMENT=cgocheck2 go test -count=1 ./...
 
       - name: Fuzz page drawing briefly
+        if: matrix.go == 'stable'
         run: go test -run='^$' -fuzz=FuzzPage -fuzztime=20s .
 
       - name: Link beside rmlines-go, rmdoc-go and rmmarks-go
@@ -118,8 +130,6 @@ jobs:
         include:
           - { arch: x64, runner: windows-2022, msystem: CLANG64, pkg: mingw-w64-clang-x86_64, race: "-race" }
           - { arch: arm64, runner: windows-11-arm, msystem: CLANGARM64, pkg: mingw-w64-clang-aarch64, race: "" }
-    permissions:
-      contents: read
     defaults:
       run:
         shell: msys2 {0}
@@ -127,9 +137,9 @@ jobs:
       CGO_ENABLED: "1"
       CC: clang
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/setup-go@v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: stable
 
@@ -197,10 +207,10 @@ jobs:
     runs-on: macos-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: stable
-      - uses: golangci/golangci-lint-action@v10.0.0
+      - uses: golangci/golangci-lint-action@7ea8a6a1a5d2fe712d3dd4b2c555144a110eb5b6 # v10.0.0
         with:
           version: v2.16
