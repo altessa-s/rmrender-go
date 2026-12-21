@@ -7,3 +7,9 @@ coverage.*
 .DS_Store
 .idea/
 .vscode/
+
+# Scratch builds and caches
+build/
+
+# Notes an agent hands back; never committed
+HANDBACK.md
