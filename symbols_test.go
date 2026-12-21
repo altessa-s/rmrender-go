@@ -178,7 +178,7 @@ func TestVendoredSymbolsArePrefixed(t *testing.T) {
 			continue
 		}
 
-		for _, prefix := range []string{"rm_", "rmd_", "rmm_", "rmr_"} {
+		for _, prefix := range []string{"rm_", "rmi_", "rmd_", "rmm_", "rmr_"} {
 			if strings.HasPrefix(name, prefix) {
 				t.Errorf("%s is linked under its own name", name)
 			}
