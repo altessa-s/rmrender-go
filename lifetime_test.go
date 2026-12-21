@@ -573,8 +573,8 @@ func TestFailingCallsLeakNothing(t *testing.T) {
 	page := loadPage(t, strokesPage)
 	archive := notebook(t, "", page)
 
-	settle()
-
+	// Goroutines of earlier tests that are still ending only raise the
+	// baseline, which makes the check below more lenient, never flaky.
 	goroutines := runtime.NumGoroutine()
 	before := live()
 
@@ -616,18 +616,26 @@ func TestFailingCallsLeakNothing(t *testing.T) {
 	}
 
 	wantLive(t, before)
-	settle()
 
-	if got := runtime.NumGoroutine(); got > goroutines {
+	if got := settle(goroutines); got > goroutines {
 		t.Fatalf("%d goroutines, %d before", got, goroutines)
 	}
 }
 
-// settle lets goroutines that have finished their work exit.
-func settle() {
-	for range 10 {
+// settle polls, collecting garbage between looks, until at most want
+// goroutines run or ten seconds pass, and returns how many run at the end.
+// Goroutines that have finished their work exit within that time.
+func settle(want int) int {
+	deadline := time.Now().Add(10 * time.Second)
+
+	for {
+		got := runtime.NumGoroutine()
+		if got <= want || time.Now().After(deadline) {
+			return got
+		}
+
 		runtime.GC()
-		time.Sleep(10 * time.Millisecond)
+		time.Sleep(time.Millisecond)
 	}
 }
 

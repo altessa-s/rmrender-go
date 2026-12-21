@@ -15,7 +15,6 @@ import (
 	"strings"
 	"testing"
 	"testing/fstest"
-	"time"
 
 	"github.com/altessa-s/rmrender-go"
 	"github.com/altessa-s/rmrender-go/fonts"
@@ -390,14 +389,14 @@ func TestCancelledDuringTheCall(t *testing.T) {
 	}
 }
 
-// cancellingFS ends a context when a file is opened, and gives the context
-// time to say so before answering that the file is not there.
+// cancellingFS ends a context when a file is opened, before answering that
+// the file is not there. The call raises its cancellation flag as soon as the
+// callback returns, so the test needs no wait for the context to say so.
 type cancellingFS struct{ cancel func() }
 
-// Open cancels the context, gives it time to say so, then answers that the file is not there.
+// Open cancels the context, then answers that the file is not there.
 func (c cancellingFS) Open(string) (fs.File, error) {
 	c.cancel()
-	time.Sleep(100 * time.Millisecond)
 
 	return nil, fs.ErrNotExist
 }
