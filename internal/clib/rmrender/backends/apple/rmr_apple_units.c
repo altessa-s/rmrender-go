@@ -12,13 +12,16 @@ static rmr_status units(void* context, const rmr_unit_span* spans, size_t count,
                         rmr_rect box, size_t width, size_t height,
                         uint8_t* bytes, size_t stride) {
   (void)context;
+
   if (!bytes || (!spans && count) || !width || !height || width > 16384 ||
       height > 16384 || width * height > 8388608 || stride < width ||
       stride > SIZE_MAX / height || box.width != (double)width ||
       box.height != (double)height || !isfinite(box.x) || !isfinite(box.y) ||
       fabs(box.x) > 1e12 || fabs(box.y) > 1e12)
     return RMR_ERR_INVALID_ARGUMENT;
+
   for (size_t i = 0; i < count; i++)
+
     if (!isfinite(spans[i].from.x) || !isfinite(spans[i].from.y) ||
         !isfinite(spans[i].to.x) || !isfinite(spans[i].to.y) ||
         !isfinite(spans[i].width) || spans[i].width <= 0 ||
@@ -32,6 +35,7 @@ static rmr_status units(void* context, const rmr_unit_span* spans, size_t count,
                         ? CGBitmapContextCreate(bytes, width, height, 8, stride,
                                                 space, kCGImageAlphaNone)
                         : nullptr;
+
   if (space) CGColorSpaceRelease(space);
   if (!cg) return RMR_ERR_BACKEND;
 
@@ -56,6 +60,8 @@ static rmr_status units(void* context, const rmr_unit_span* spans, size_t count,
   return RMR_OK;
 }
 
+/* Returns the unit raster that draws pencil and marker strokes with Core
+ * Graphics. */
 rmr_unit_raster rmr_apple_unit_raster(void) {
   return (rmr_unit_raster){RMR_UNIT_RASTER_ABI, sizeof(rmr_unit_raster),
                            nullptr, units};

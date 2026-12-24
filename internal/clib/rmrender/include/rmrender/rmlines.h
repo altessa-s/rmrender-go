@@ -9,14 +9,16 @@
 #include "grain.h"
 #include "template.h"
 
+/* The drawing style of a stroke: color, width, cap, join and blend. */
 typedef struct {
-  rmr_color color;
-  rmr_blend blend;
-  rmr_cap cap;
-  rmr_join join;
-  rmr_grain grain;
+  rmr_color color; /* Ink color. */
+  rmr_blend blend; /* How the stroke blends with the page. */
+  rmr_cap cap;     /* Cap at the ends of the stroke. */
+  rmr_join join;   /* Join between segments. */
+  rmr_grain grain; /* Grain of the ink. */
+  /* Whether the stroke is drawn as an outline, and whether it erases. */
   bool stroked, eraser;
-  double line_width;
+  double line_width; /* Width of the line in page units. */
 } rmr_stroke_style;
 
 /* Includes calibrated widths, explicit ARGB, palettes and tool classification.
@@ -75,10 +77,11 @@ typedef struct {
  * the image's ordering barrier without painting. Any other failure aborts.
  * No I/O is done by the adapter itself. */
 typedef struct {
-  const uint8_t* bytes;
-  size_t size;
+  const uint8_t* bytes; /* The asset bytes. */
+  size_t size;          /* Length of the asset in bytes. */
 } rmr_asset_view;
 
+/* Resolves the image file a page names to an asset view. */
 typedef rmr_status (*rmr_asset_resolve_fn)(void* context, rm_str file,
                                            rmr_asset_view* out);
 
@@ -102,9 +105,9 @@ typedef rmr_status (*rmr_asset_resolve_fn)(void* context, rm_str file,
  * crossing. Both use a centred square on sideways centreline/image overflow.
  * Centreline ignores width and adds margin only along edges that grew. */
 typedef enum rmr_ink_edge : uint32_t {
-  RMR_EDGE_RIBBON,
-  RMR_EDGE_UNCUT,
-  RMR_EDGE_CENTRELINE
+  RMR_EDGE_RIBBON,    /* The ink's ribbon as the tablet draws it. */
+  RMR_EDGE_UNCUT,     /* The ink's full extent, uncut. */
+  RMR_EDGE_CENTRELINE /* The stroke's centreline. */
 } rmr_ink_edge;
 
 /* Canvas dimensions are explicit .rm units; its origin is {-width/2,0}.
@@ -146,13 +149,16 @@ typedef enum rmr_ink_edge : uint32_t {
 typedef rmr_status (*rmr_template_resolve_fn)(void* context, rm_str name,
                                               const rmr_template** out);
 
+/* The resources a page needs: its image resolver and the callbacks that go with
+ * it. */
 typedef struct {
-  rmr_asset_resolve_fn image;
-  void* image_context;
-  rmr_template_resolve_fn template;
-  void* template_context;
+  rmr_asset_resolve_fn image;       /* Resolves the image files of a page. */
+  void* image_context;              /* Context passed to the image resolver. */
+  rmr_template_resolve_fn template; /* Resolves the templates of a page. */
+  void* template_context; /* Context passed to the template resolver. */
+  /* The unit raster for grained strokes, or null. */
   const rmr_unit_raster* raster;
-  const rmr_text_provider* text;
+  const rmr_text_provider* text; /* The text provider, or null. */
 } rmr_page_resources;
 
 /* Measures content, builds the ordered scene, then prepends the named visible
@@ -180,14 +186,17 @@ typedef struct {
  * Results must be deterministic. Callback-owned allocations are outside core
  * budgets. */
 #define RMR_ANCHOR_PROVIDER_ABI 1u
+/* The callbacks that map rm_lines text anchors to positions in a layout. */
 typedef struct {
-  uint32_t abi_version;
-  size_t struct_size;
-  void* context;
+  uint32_t abi_version; /* ABI version of this struct. */
+  size_t struct_size;   /* Size of this struct as the caller built it. */
+  void* context;        /* Context passed to resolve. */
+  /* Resolves an anchor to a pen position. */
   rmr_status (*resolve)(void* context, const rm_text_anchor* anchor,
                         rmr_point* out);
 } rmr_anchor_provider;
 
+/* A scene whose strokes were moved to their placed positions. */
 typedef struct rmr_placed_scene rmr_placed_scene;
 
 /* Geometry-only placement, not a full page renderer: typed text/highlights are
@@ -238,19 +247,25 @@ RMR_API const rm_page_image* rmr_placed_scene_images(
  * paragraph's baseline/margin without examining its text or invoking a caret.
  */
 typedef struct {
+  /* UTF-16 range of the line: first unit and length. */
   size_t location, length;
-  double baseline;
+  double baseline; /* Baseline of the line. */
 } rmr_anchor_line;
 
+/* One paragraph of a layout as an anchor provider sees it. */
 typedef struct {
-  rm_str text;
-  const rmr_anchor_line* lines;
-  size_t line_count;
-  double indent, baseline;
+  rm_str text;                  /* The paragraph text, in UTF-8. */
+  const rmr_anchor_line* lines; /* The lines of the paragraph. */
+  size_t line_count;            /* Number of lines. */
+  double indent, baseline; /* Left indent and baseline of the first line. */
+  /* Whether the paragraph runs right to left, and whether it has a typesetter.
+   */
   bool right_to_left, has_typesetter;
 } rmr_anchor_paragraph;
 
+/* The caret offsets of a position inside a line. */
 typedef struct {
+  /* Caret x offset at the index and at the start of the line. */
   double at_index, at_start;
 } rmr_caret_offsets;
 
@@ -265,18 +280,20 @@ typedef struct {
  * unchanged. Native offsets within a composed character are backend-dependent;
  * use grapheme boundaries for user-visible cursor stops. */
 typedef struct {
-  uint32_t abi_version;
-  size_t struct_size;
-  void* context;
+  uint32_t abi_version; /* ABI version of this struct. */
+  size_t struct_size;   /* Size of this struct as the caller built it. */
+  void* context;        /* Context passed to measure. */
+  /* Measures the caret offsets of a position in a line. */
   rmr_status (*measure)(void* context, size_t paragraph, size_t line,
                         size_t utf16_index, rmr_caret_offsets* out);
 } rmr_caret_provider;
 
+/* The geometry of an anchored layout: left edge, column and line positions. */
 typedef struct {
-  double left, column;
-  const rmr_anchor_paragraph* paragraphs;
-  size_t count;
-  const rmr_caret_provider* caret;
+  double left, column; /* Left edge and width of the text column. */
+  const rmr_anchor_paragraph* paragraphs; /* The paragraphs of the layout. */
+  size_t count;                           /* Number of paragraphs. */
+  const rmr_caret_provider* caret;        /* The caret provider. */
 } rmr_anchor_layout;
 
 /* Clamp paragraph to [0,count-1]. Anchor offset is one-based Unicode scalars,
@@ -299,7 +316,9 @@ typedef struct {
  * A null limits pointer selects defaults. This factory does not validate
  * layout; errors are returned when an anchor is resolved. */
 typedef struct {
+  /* The layout anchors are resolved against. */
   const rmr_anchor_layout* layout;
+  /* The limits placement runs under, or null for the defaults. */
   const rmr_limits* limits;
 } rmr_anchor_context;
 
@@ -312,8 +331,9 @@ rmr_lines_layout_anchor_provider(rmr_anchor_context* context);
  * Highlights do not grow the page. Text bottom includes descent
  * and paragraph spacing; the bounds policy adds its own 25-unit text foot. */
 typedef struct {
+  /* Top-left corner of the text. */
   double origin_x, origin_y, bottom, column_width;
-  bool has_column_width;
+  bool has_column_width; /* Whether the text has a column width of its own. */
 } rmr_text_extent;
 
 /* Like rmr_lines_content_bounds, but also grows the viewport to cover a
@@ -324,8 +344,9 @@ typedef struct {
     double margin, const rmr_text_extent* text, const rmr_limits* limits,
     rmr_rect* out, rmr_error* error);
 
-/* Opaque fill color for a highlight, derived from its stroke color/ARGB,
- * with the legacy yellow family remapped to a fixed highlight yellow. */
+/* Highlights ignore ARGB placeholders with zero RGB. Without an override,
+ * use the palette with the legacy yellow family remapped to highlight yellow.
+ * The fill is always opaque. */
 [[nodiscard]] RMR_API rmr_status rmr_lines_highlight_color(
     const rm_highlight* highlight, rmr_color* out, rmr_error* error);
 
@@ -334,6 +355,7 @@ typedef struct {
     const rm_highlight* highlights, size_t count, rmr_rect viewport,
     const rmr_limits* limits, rmr_plan** out, rmr_error* error);
 
+/* A store of template files searched in directory order. */
 typedef struct rmr_template_store rmr_template_store;
 
 /* Filesystem adapter for our generated template files. One borrowed decoded

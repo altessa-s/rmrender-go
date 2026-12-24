@@ -31,6 +31,7 @@ extern "C" {
 typedef struct rm_draft_sheet {
   /* `tag 5` of SceneInfo — the size as whole units. */
   uint32_t screen_width;
+  /* Height of the same size in whole units. */
   uint32_t screen_height;
   /* `tags 7` and `8` — the same size unrounded, and the one the format
    * calls authoritative. Both must be finite and non-negative
@@ -38,6 +39,7 @@ typedef struct rm_draft_sheet {
    * `(screen_width, screen_height)` on readback when both screen dimensions are
    * positive (otherwise `has_paper_size == false`). */
   double canvas_width;
+  /* Height of the unrounded size. */
   double canvas_height;
 } rm_draft_sheet;
 
@@ -46,7 +48,9 @@ typedef struct rm_draft_sheet {
  * Narrow, `1` Medium, `2` Wide, `4` Auto — `3` Reflow and values > 4 are
  * refused with `RM_ERR_INVALID_ARGUMENT`). */
 typedef struct rm_draft_column {
+  /* Column width in the file's units. */
   float width;
+  /* Layout setting number: 0 Narrow, 1 Medium, 2 Wide, 4 Auto. */
   uint8_t setting;
 } rm_draft_column;
 
@@ -62,14 +66,20 @@ typedef struct rm_draft_paragraph {
   const char* text;
   /* The `tag 1` style value; absent writes no style record (plain body). */
   bool has_style;
+  /* The style value of `tag 1`; read only when `has_style` is set. */
   uint8_t style;
   /* `tag 2` / `tag 3` of the style record (emphasised paragraphs, nested
    * lists). */
   bool has_second;
+  /* Value of `tag 2`; read only when `has_second` is set. */
   uint8_t second;
+  /* Whether `third` is written. */
   bool has_third;
+  /* Value of `tag 3`; read only when `has_third` is set. */
   uint32_t third;
+  /* Whether the paragraph is set in bold. */
   bool bold;
+  /* Whether the paragraph is set in italic. */
   bool italic;
 } rm_draft_paragraph;
 
@@ -77,10 +87,16 @@ typedef struct rm_draft_paragraph {
  * coordinates. The drawn half-width is `width / 4` in sheet units; the writer
  * stores, it does not interpret. */
 typedef struct rm_draft_point {
+  /* Position on the sheet. */
   float x, y;
+  /* Raw pen speed as the file stores it. */
   uint16_t speed;
+  /* Raw width as the file stores it; the drawn half-width is this divided by
+   * four. */
   uint16_t width;
+  /* Raw direction byte of the sample. */
   uint8_t direction;
+  /* Raw pressure byte of the sample. */
   uint8_t pressure;
 } rm_draft_point;
 
@@ -89,22 +105,30 @@ RM_API rm_draft_point rm_draft_point_make(float x, float y);
 
 /* One stroke: the tool, the colour, and the points as written. */
 typedef struct rm_draft_stroke {
+  /* The tool the stroke is made with. */
   rm_pen_tool tool;
   /* The palette index, `tag 2` of the stroke. Validated per tool:
    * `RM_TOOL_SHADER` requires `RM_COLOR_HIGHLIGHT` + `has_argb`; highlighters
    * accept `RM_COLOR_HIGHLIGHT` + `has_argb` or `{3, 4, 5, 8, 14, 15, 16}`
    * without `has_argb`; erasers accept `0..16` excluding `9` without
    * `has_argb`; drawing pens accept `{0, 1, 2, 6, 7, 10, 11, 12, 13}` without
+   * `has_argb`, and the fineliner, ballpoint, marker, paintbrush and pencil
+   * (version 2) and the calligraphy pen also `RM_COLOR_HIGHLIGHT` +
    * `has_argb`. */
   rm_pen_color color;
   /* `tag 8`, 0xAARRGGBB. Allowed only with `RM_COLOR_HIGHLIGHT` (required for
    * `RM_TOOL_SHADER`). */
   bool has_argb;
+  /* Explicit colour as 0xAARRGGBB; read only when `has_argb` is set. */
   uint32_t argb;
-  /* `thicknessScale` — `1.0` for highlighters; `1.0`, `2.0`, or `3.0` for
-   * other tools. */
+  /* `thicknessScale` — `1.0`, `2.0` or `3.0`, or the value a tablet writes:
+   * the size setting times its model's base (Paper Pro 1.2289995, Paper Pure
+   * 1.4180763, Paper Pro Move 1.9663551), as the exact doubles firmware
+   * 3.30.0.120 writes. Highlighters take `1.0` or a base only. */
   double thickness;
+  /* The samples of the stroke, in drawing order. */
   const rm_draft_point* points;
+  /* Number of entries in `points`. */
   size_t point_count;
 } rm_draft_stroke;
 
@@ -127,7 +151,10 @@ typedef enum rm_anchor_kind : int32_t {
   RM_ANCHOR_AFTER_TEXT,
 } rm_anchor_kind;
 
+/* Where a mark is fastened in the typed text: a kind and, for the first
+ * character of a paragraph, which paragraph. */
 typedef struct rm_draft_anchor {
+  /* What the stroke hangs on. */
   rm_anchor_kind kind;
   /* Read only for RM_ANCHOR_FIRST_CHARACTER. */
   int32_t paragraph;
@@ -136,12 +163,14 @@ typedef struct rm_draft_anchor {
 /* A stroke hung on the typed text rather than on the sheet: its coordinates
  * are counted from the pen, so the ink follows the text when it reflows. */
 typedef struct rm_draft_mark {
+  /* Where the stroke is fastened in the text. */
   rm_draft_anchor anchor;
   /* `anchor_origin_x` — where the pen stands. The left edge of the text for
    * most anchors; the end of the last line for the sentinel after it. The
    * end of a line is the layout's to know, and the format has no layout —
    * so the number arrives from the caller. */
   float pen_origin;
+  /* The stroke, with coordinates counted from the pen. */
   rm_draft_stroke stroke;
 } rm_draft_mark;
 
@@ -170,6 +199,7 @@ typedef struct rm_draft_image {
    * fields a mark's group does, and the item's parent is that group instead
    * of the layer. */
   bool has_anchor;
+  /* Where the image is fastened; read only when `has_anchor` is set. */
   rm_draft_anchor anchor;
   /* `anchor_origin_x` for the anchored placement, exactly as on a mark.
    * Read only when `has_anchor`. */
@@ -195,21 +225,29 @@ typedef struct rm_page_draft {
    * distinct from `author` (`RM_ERR_INVALID_ARGUMENT`). Left unset, one is
    * derived deterministically from `author`. */
   bool has_marks_author;
+  /* The marks author; read only when `has_marks_author` is set. */
   uint8_t marks_author[16];
+  /* The sheet the page declares. */
   rm_draft_sheet sheet;
+  /* The typed-text column. */
   rm_draft_column column;
+  /* The paragraphs of the typed text, in order. */
   const rm_draft_paragraph* paragraphs;
+  /* Number of entries in `paragraphs`. */
   size_t paragraph_count;
   /* Strokes hung on nothing, in the sheet's own coordinates. */
   const rm_draft_stroke* strokes;
+  /* Number of entries in `strokes`. */
   size_t stroke_count;
   /* Strokes hung on the text. */
   const rm_draft_mark* marks;
+  /* Number of entries in `marks`. */
   size_t mark_count;
   /* Pictures placed on the page. They stand at the end of the drawing
    * chain, over the strokes — where a freshly inserted image stands on a
    * page the tablet wrote. */
   const rm_draft_image* images;
+  /* Number of entries in `images`. */
   size_t image_count;
 } rm_page_draft;
 

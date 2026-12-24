@@ -7,6 +7,7 @@
 #include "apple.h"
 #include "pdf.h"
 
+/* A source PDF opened for overlay, incremental update or recomposition. */
 typedef struct rmr_apple_pdf_source rmr_apple_pdf_source;
 
 /* Opens bytes with CoreGraphics; bytes are copied. Encrypted/locked documents
@@ -22,7 +23,8 @@ RMR_API void rmr_apple_pdf_source_free(rmr_apple_pdf_source* source);
 /* Page count; null source returns 0. */
 RMR_API size_t rmr_apple_pdf_source_count(const rmr_apple_pdf_source* source);
 
-/* Displayed media-box size in PDF points, after source rotation. */
+/* Displayed size in PDF points after rotation. CropBox defaults to MediaBox
+ * and is clipped to it. An empty intersection uses MediaBox. */
 [[nodiscard]] RMR_API rmr_status
 rmr_apple_pdf_source_size(const rmr_apple_pdf_source* source, size_t page,
                           rmr_point* out, rmr_error* error);
@@ -70,11 +72,14 @@ rmr_apple_pdf_source_size(const rmr_apple_pdf_source* source, size_t page,
     const rmr_limits* limits, const rmr_pdf_options* options,
     rmr_cancel_fn cancel, void* context, rmr_buffer* out,
     rmr_pdf_report* report, rmr_error* error);
+/* Appends plans to a source PDF as an incremental update, with options. */
 [[nodiscard]] RMR_API rmr_status rmr_apple_pdf_incremental_with_options(
     const rmr_apple_pdf_source* source, const rmr_pdf_page* pages, size_t count,
     const rmr_limits* limits, const rmr_pdf_options* options,
     rmr_cancel_fn cancel, void* context, rmr_buffer* out,
     rmr_pdf_incremental_report* report, rmr_error* error);
+/* Recomposes a source PDF from its pages with plans drawn on them, with
+ * options. */
 [[nodiscard]] RMR_API rmr_status rmr_apple_pdf_recompose_with_options(
     const rmr_apple_pdf_source* source, const rmr_pdf_page* pages, size_t count,
     const rmr_limits* limits, const rmr_pdf_options* options,

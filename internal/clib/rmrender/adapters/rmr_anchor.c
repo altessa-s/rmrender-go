@@ -14,6 +14,7 @@ static rmr_status fail(rmr_error* e, rmr_status status, const char* message) {
     *e = (rmr_error){.code = status};
     snprintf(e->message, sizeof e->message, "%s", message);
   }
+
   return status;
 }
 
@@ -27,15 +28,19 @@ static rmr_status result(rmr_point point, double maximum, rmr_point* out,
                          rmr_error* error) {
   if (!valid(point.x, maximum) || !valid(point.y, maximum))
     return fail(error, RMR_ERR_LIMIT, "anchor position out of range");
+
   *out = point;
   return RMR_OK;
 }
 
+/* Places a pen-anchored text object on the text layout and fills in its
+ * position. */
 rmr_status rmr_lines_anchor_pen(const rmr_anchor_layout* layout,
                                 const rm_text_anchor* anchor,
                                 const rmr_limits* given, rmr_point* out,
                                 rmr_error* error) {
   rmr_limits l = given ? *given : rmr_limits_default();
+
   if (!layout || !anchor || !out || (layout->count && !layout->paragraphs) ||
       !isfinite(l.maximum_coordinate) || l.maximum_coordinate <= 0 ||
       l.maximum_coordinate > 1e12 ||
@@ -51,11 +56,15 @@ rmr_status rmr_lines_anchor_pen(const rmr_anchor_layout* layout,
         l.maximum_coordinate, out, error);
 
   size_t number = anchor->paragraph < 0 ? 0 : (size_t)anchor->paragraph;
+
   if (number >= layout->count) number = layout->count - 1;
+
   const rmr_anchor_paragraph* p = &layout->paragraphs[number];
+
   if (!valid(p->indent, l.maximum_coordinate) ||
       !valid(p->baseline, l.maximum_coordinate))
     return fail(error, RMR_ERR_INVALID_ARGUMENT, "invalid paragraph metrics");
+
   double margin = p->right_to_left ? layout->left + layout->column - p->indent
                                    : layout->left + p->indent;
 
@@ -65,6 +74,7 @@ rmr_status rmr_lines_anchor_pen(const rmr_anchor_layout* layout,
                   l.maximum_coordinate, out, error);
 
   size_t left = l.maximum_elements - layout->count;
+
   if (p->line_count > left || p->text.length > left - p->line_count)
     return fail(error, RMR_ERR_LIMIT, "anchor layout work limit");
   if (!p->lines || (p->text.length && !p->text.bytes))
@@ -72,59 +82,78 @@ rmr_status rmr_lines_anchor_pen(const rmr_anchor_layout* layout,
                 "missing paragraph text/lines");
 
   size_t previous = 0;
+
   for (size_t i = 0; i < p->line_count; i++) {
     const rmr_anchor_line* line = &p->lines[i];
+
     if (line->location < previous || line->length > SIZE_MAX - line->location ||
         !valid(line->baseline, l.maximum_coordinate))
       return fail(error, RMR_ERR_INVALID_ARGUMENT,
                   "invalid visual line range/baseline");
+
     previous = line->location + line->length;
   }
 
   size_t target = anchor->offset > 0 ? (size_t)(anchor->offset - 1) : 0;
   size_t at = 0, count = 0, utf16 = 0, index = 0, edge_line = 0;
   bool end = false;
+
   while (at < p->text.length) {
     uint32_t scalar;
+
     if (!rmr_utf8_scalar(p->text.bytes, p->text.length, &at, &scalar))
       return fail(error, RMR_ERR_INVALID_ARGUMENT, "invalid paragraph UTF-8");
+
     size_t units = scalar >= 0x10000 ? 2 : 1;
+
     /* Ranges may not split a surrogate pair. Visit sorted endpoints once. */
     while (edge_line < p->line_count) {
       const rmr_anchor_line* line = &p->lines[edge_line];
       size_t edge = line->location + (end ? line->length : 0);
+
       if (edge > utf16) {
         if (edge < utf16 + units)
           return fail(error, RMR_ERR_INVALID_ARGUMENT,
                       "line splits Unicode scalar");
+
         break;
       }
+
       if (end) {
         edge_line++;
         end = false;
       } else
+
         end = true;
     }
+
     utf16 += units;
+
     if (count < target) index = utf16;
+
     count++;
   }
 
   if (previous > utf16)
     return fail(error, RMR_ERR_INVALID_ARGUMENT, "visual line past text end");
+
   size_t visual = p->line_count - 1;
+
   for (size_t i = 0; i < p->line_count; i++)
+
     if (index < p->lines[i].location + p->lines[i].length) {
       visual = i;
       break;
     }
 
   double baseline = p->lines[visual].baseline;
+
   if (anchor->has_origin_x)
     return result((rmr_point){anchor->origin_x, baseline}, l.maximum_coordinate,
                   out, error);
 
   const rmr_caret_provider* caret = layout->caret;
+
   if (!caret)
     return fail(error, RMR_ERR_UNSUPPORTED, "caret provider required");
   if (caret->abi_version != RMR_CARET_PROVIDER_ABI ||
@@ -134,12 +163,14 @@ rmr_status rmr_lines_anchor_pen(const rmr_anchor_layout* layout,
   rmr_caret_offsets offsets = {NAN, NAN};
   rmr_status status =
       caret->measure(caret->context, number, visual, index, &offsets);
+
   if (status != RMR_OK) return fail(error, status, "caret measurement failed");
   if (!valid(offsets.at_index, l.maximum_coordinate) ||
       (p->right_to_left && !valid(offsets.at_start, l.maximum_coordinate)))
     return fail(error, RMR_ERR_BACKEND, "invalid caret metrics");
 
   if (p->right_to_left) margin -= offsets.at_start;
+
   return result((rmr_point){margin + offsets.at_index, baseline},
                 l.maximum_coordinate, out, error);
 }
@@ -148,10 +179,14 @@ rmr_status rmr_lines_anchor_pen(const rmr_anchor_layout* layout,
 static rmr_status resolve(void* context, const rm_text_anchor* anchor,
                           rmr_point* out) {
   rmr_anchor_context* c = context;
+
   if (!c) return RMR_ERR_INVALID_ARGUMENT;
+
   return rmr_lines_anchor_pen(c->layout, anchor, c->limits, out, nullptr);
 }
 
+/* Returns the anchor provider that maps rm_lines text anchors through a layout.
+ */
 rmr_anchor_provider rmr_lines_layout_anchor_provider(
     rmr_anchor_context* context) {
   return (rmr_anchor_provider){RMR_ANCHOR_PROVIDER_ABI,

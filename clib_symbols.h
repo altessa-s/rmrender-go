@@ -10,7 +10,7 @@
 // alike, so that the C names stay as written and the linker sees only the
 // prefixed ones: rmlines-go, rmdoc-go and rmmarks-go compile the same
 // libraries under their own names, and one program may link them all.
-// 678 symbols, read with nm from objects of both backends; Windows
+// 685 symbols, read with nm from objects of both backends; Windows
 // compiles the Cairo backend's sources, and its _WIN32 branches add no other.
 
 #ifndef RMRENDER_GO_CLIB_SYMBOLS_H
@@ -294,13 +294,16 @@
 #define rmi_scene_layers rmrgo_rmi_scene_layers
 #define rmi_scene_live_removed_nodes rmrgo_rmi_scene_live_removed_nodes
 #define rmi_scene_node_state rmrgo_rmi_scene_node_state
+#define rmi_scene_note_unread rmrgo_rmi_scene_note_unread
 #define rmi_scene_order_items rmrgo_rmi_scene_order_items
 #define rmi_scene_order_items_ex rmrgo_rmi_scene_order_items_ex
 #define rmi_scene_read_blocks rmrgo_rmi_scene_read_blocks
 #define rmi_scene_read_blocks_ex rmrgo_rmi_scene_read_blocks_ex
 #define rmi_scene_resolve_stroke_targets rmrgo_rmi_scene_resolve_stroke_targets
+#define rmi_scene_split_tombstones rmrgo_rmi_scene_split_tombstones
 #define rmi_scene_stroke_successors rmrgo_rmi_scene_stroke_successors
 #define rmi_skip_tagged_value rmrgo_rmi_skip_tagged_value
+#define rmi_split_root_runs rmrgo_rmi_split_root_runs
 #define rmi_stroke_color_valid rmrgo_rmi_stroke_color_valid
 #define rmi_text_flat_map_free rmrgo_rmi_text_flat_map_free
 #define rmi_text_item_span rmrgo_rmi_text_item_span
@@ -613,6 +616,7 @@
 #define rmr_pdf_number rmrgo_rmr_pdf_number
 #define rmr_pdf_options_default rmrgo_rmr_pdf_options_default
 #define rmr_pdf_outline_shape rmrgo_rmr_pdf_outline_shape
+#define rmr_pdf_page_at rmrgo_rmr_pdf_page_at
 #define rmr_pdf_pages rmrgo_rmr_pdf_pages
 #define rmr_pdf_pipeline_create rmrgo_rmr_pdf_pipeline_create
 #define rmr_pdf_pipeline_free rmrgo_rmr_pdf_pipeline_free
@@ -636,9 +640,11 @@
 #define rmr_pdf_update_page rmrgo_rmr_pdf_update_page
 #define rmr_pdfium_form rmrgo_rmr_pdfium_form
 #define rmr_pdfium_lock rmrgo_rmr_pdfium_lock
+#define rmr_pdfium_normalize rmrgo_rmr_pdfium_normalize
 #define rmr_pdfium_raw_transform rmrgo_rmr_pdfium_raw_transform
 #define rmr_pdfium_save rmrgo_rmr_pdfium_save
 #define rmr_pdfium_unlock rmrgo_rmr_pdfium_unlock
+#define rmr_pdfium_visible_box rmrgo_rmr_pdfium_visible_box
 #define rmr_pencil_tiles rmrgo_rmr_pencil_tiles
 #define rmr_placed_scene_bytes rmrgo_rmr_placed_scene_bytes
 #define rmr_placed_scene_free rmrgo_rmr_placed_scene_free
@@ -690,6 +696,7 @@
 #define rmr_template_store_create_layered rmrgo_rmr_template_store_create_layered
 #define rmr_template_store_free rmrgo_rmr_template_store_free
 #define rmr_template_store_resolve rmrgo_rmr_template_store_resolve
+#define rmr_transform_concat rmrgo_rmr_transform_concat
 #define rmr_transform_point rmrgo_rmr_transform_point
 #define rmr_utf8_valid rmrgo_rmr_utf8_valid
 #define rmr_validate_path rmrgo_rmr_validate_path

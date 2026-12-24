@@ -43,6 +43,7 @@ static const char* calibration_key(rmr_type_face face, bool bold, bool italic,
     return bold     ? "reMarkableSerifSmall-Bold"
            : italic ? "reMarkableSerifSmall-RegularItalic"
                     : "reMarkableSerifSmall-Regular";
+
   return bold                      ? "reMarkableSans-Bold"
          : italic                  ? "reMarkableSans-RegularItalic"
          : face == RMR_FACE_MEDIUM ? "reMarkableSans-Medium"
@@ -54,6 +55,7 @@ static const char* calibration_key(rmr_type_face face, bool bold, bool italic,
 static double calibrated_kern(uint32_t c, rmr_type_face face, bool bold,
                               bool italic, int script) {
   if (c > UINT16_MAX) return 0;
+
   uint16_t u = (uint16_t)c;
 
   if (script >= 0) return script == 2 ? 0 : rmr_noto_glyph_share(u);
@@ -63,6 +65,7 @@ static double calibrated_kern(uint32_t c, rmr_type_face face, bool bold,
                     : rmr_serif_glyph_share(u);
   if (face == RMR_FACE_MEDIUM && !bold)
     return italic ? 0 : rmr_sans_medium_glyph_share(u);
+
   return bold     ? rmr_sans_bold_glyph_share(u)
          : italic ? rmr_sans_italic_glyph_share(u)
                   : rmr_sans_glyph_share(u);
@@ -76,6 +79,7 @@ static void calibrated_pattern(FcPattern* pattern, void* context) {
   const rmr_linux_fonts* fonts = context;
   FcChar8* family = nullptr;
   int face, bold, italic, script;
+
   if (fonts->has_emoji &&
       FcPatternGetString(pattern, FC_FAMILY, 0, &family) == FcResultMatch &&
       !strcmp((const char*)family, "emoji")) {
@@ -98,8 +102,10 @@ static void calibrated_pattern(FcPattern* pattern, void* context) {
                                      italic != 0, script, size, key);
 
   double width = 1, nearest = INFINITY;
+
   for (size_t i = 0; i < rmr_stretch_count; i++) {
     double distance = fabs(size - rmr_stretches[i].size);
+
     if (!strcmp(name, rmr_stretches[i].key) && distance < nearest) {
       nearest = distance;
       width = rmr_stretches[i].width;
@@ -119,10 +125,13 @@ static void calibrated_pattern(FcPattern* pattern, void* context) {
                                       : face == RMR_FACE_SERIF ? "EB Garamond"
                                                                : "Noto Sans"));
   const unsigned cascade[] = {0, 3, 1, 2, 4, 5, 6};
+
   if (!base)
+
     for (size_t i = 0; i < 7; i++)
       FcPatternAddString(pattern, FC_FAMILY,
                          (const FcChar8*)families[cascade[i]]);
+
   if (!base)
     FcPatternAddString(pattern, FC_FAMILY, (const FcChar8*)"Noto Emoji");
 
@@ -131,6 +140,7 @@ static void calibrated_pattern(FcPattern* pattern, void* context) {
   bool weighted_light =
       light && (script == 1 || script == 2 || script == 3 || script == 6 ||
                 (script == 0 && face == RMR_FACE_SERIF && italic));
+
   if (base) weighted_light = face == RMR_FACE_SERIF && italic && size >= 64;
 
   FcPatternDel(pattern, FC_WEIGHT);
@@ -173,6 +183,7 @@ static int character_script(gunichar c) {
       (c >= 0x4e00 && c <= 0x9fff))
     return 5;
   if (c >= 0xe00 && c <= 0xe7f) return 6;
+
   return 0;
 }
 
@@ -213,12 +224,14 @@ static gboolean spacing_equal(const PangoAttribute* a,
  * thread. */
 static const PangoAttrClass* spacing_klass(void) {
   static gsize initialized;
+
   if (g_once_init_enter(&initialized)) {
     spacing_class =
         (PangoAttrClass){pango_attr_type_register("rmrender-cluster-spacing"),
                          spacing_copy, spacing_destroy, spacing_equal};
     g_once_init_leave(&initialized, 1);
   }
+
   return &spacing_class;
 }
 
@@ -236,6 +249,7 @@ static gboolean is_spacing(PangoAttribute* a, gpointer context) {
   return a->klass == &spacing_class;
 }
 
+/* Returns the attributes the source text of a layout carries. */
 PangoAttrList* rmr_pango_source_attributes(PangoLayout* layout) {
   PangoAttrList* source =
       g_object_get_data(G_OBJECT(layout), "rmrender-source-attributes");
@@ -248,13 +262,16 @@ PangoAttrList* rmr_pango_source_attributes(PangoLayout* layout) {
 static rmr_status synthetic_advances(PangoGlyphItem* run, const char* text,
                                      size_t length) {
   PangoFont* font = run->item->analysis.font;
+
   if (!PANGO_IS_FC_FONT(font)) return RMR_OK;
 
   FcMatrix* matrix = nullptr;
+
   if (FcPatternGetMatrix(pango_fc_font_get_pattern(PANGO_FC_FONT(font)),
                          FC_MATRIX, 0, &matrix) != FcResultMatch ||
       !matrix || matrix->xy == 0 || matrix->xx <= 0)
     return RMR_OK;
+
   double ratio = matrix->xy / matrix->xx;
 
   /* HarfBuzz has already sheared attachment offsets in its y-up space.
@@ -282,6 +299,7 @@ static rmr_status synthetic_advances(PangoGlyphItem* run, const char* text,
   pango_attribute_destroy(no_positioning);
 
   bool compatible = nominal->num_glyphs == run->glyphs->num_glyphs;
+
   for (int i = 0; compatible && i < nominal->num_glyphs; i++)
     compatible = nominal->glyphs[i].glyph == run->glyphs->glyphs[i].glyph &&
                  nominal->log_clusters[i] == run->glyphs->log_clusters[i];
@@ -289,7 +307,9 @@ static rmr_status synthetic_advances(PangoGlyphItem* run, const char* text,
   rmr_status status = RMR_OK;
   double base_distance = 0;
   hb_face_t* hb_face = hb_font_get_face(pango_font_get_hb_font(font));
+
   if (compatible)
+
     for (int i = 0; i < run->glyphs->num_glyphs; i++) {
       PangoGlyphGeometry* g = &run->glyphs->glyphs[i].geometry;
       PangoGlyphGeometry n = nominal->glyphs[i].geometry;
@@ -301,16 +321,20 @@ static rmr_status synthetic_advances(PangoGlyphItem* run, const char* text,
        * past the base advance. RTL marks precede the base instead. */
       double attachment =
           mark && !(run->item->analysis.level & 1) ? base_distance : 0;
+
       if (!mark) base_distance = 0;
+
       base_distance += g->width;
       double offset = attachment * ratio + g->x_offset +
                       (g->x_offset - (mark ? 0.0 : n.x_offset)) * ratio +
                       (g->y_offset - (mark ? 0.0 : n.y_offset)) * y_ratio;
+
       if (!isfinite(width) || width > INT_MAX || width < INT_MIN ||
           !isfinite(offset) || offset > INT_MAX || offset < INT_MIN) {
         status = RMR_ERR_LIMIT;
         break;
       }
+
       g->width = (int)lrint(width);
       g->x_offset = (int)lrint(offset);
     }
@@ -326,6 +350,7 @@ static rmr_status variable_advances(PangoGlyphItem* run) {
   hb_font_t* font = pango_font_get_hb_font(run->item->analysis.font);
   unsigned count = 0;
   const int* coords = hb_font_get_var_coords_normalized(font, &count);
+
   if (!count) return RMR_OK;
 
   hb_face_t* face = hb_font_get_face(font);
@@ -345,9 +370,11 @@ static rmr_status variable_advances(PangoGlyphItem* run) {
 
   rmr_status status = RMR_OK;
   double base_correction = 0;
+
   for (int i = 0; i < run->glyphs->num_glyphs; i++) {
     PangoGlyphInfo* g = &run->glyphs->glyphs[i];
     double delta;
+
     if (g->glyph >= PANGO_GLYPH_UNKNOWN_FLAG) {
       base_correction = 0;
       continue;
@@ -359,25 +386,32 @@ static rmr_status variable_advances(PangoGlyphItem* run) {
        * fractional advance changes the pen preceding an LTR mark. */
       if (!(run->item->analysis.level & 1)) {
         double offset = g->geometry.x_offset - base_correction;
+
         if (!isfinite(offset) || offset > INT_MAX || offset < INT_MIN) {
           status = RMR_ERR_LIMIT;
           break;
         }
+
         g->geometry.x_offset = (int)lrint(offset);
       }
+
       continue;
     }
 
     base_correction = 0;
+
     if (!rmr_hvar_delta(table, g->glyph, coords, count, &delta)) continue;
+
     double advance =
         (hb_font_get_glyph_h_advance(base, g->glyph) + delta) * scale;
     double width = g->geometry.width + advance -
                    hb_font_get_glyph_h_advance(font, g->glyph);
+
     if (!isfinite(width) || width > INT_MAX || width < INT_MIN) {
       status = RMR_ERR_LIMIT;
       break;
     }
+
     base_correction = (double)lrint(width) - g->geometry.width;
     g->geometry.width = (int)lrint(width);
   }
@@ -395,26 +429,32 @@ static void emoji_clusters(PangoGlyphItem* run, const char* text) {
   bool emoji =
       !strcmp(pango_font_description_get_family(description), "Noto Emoji");
   pango_font_description_free(description);
+
   if (!emoji) return;
 
   bool rtl = (run->item->analysis.level & 1) != 0;
+
   for (int i = 0; i < run->glyphs->num_glyphs; i++) {
     int index = run->glyphs->log_clusters[i];
     gunichar c = g_utf8_get_char(text + run->item->offset + index);
     int base = rtl ? i + 1 : i - 1;
+
     if (run->glyphs->glyphs[i].glyph != PANGO_GLYPH_EMPTY ||
         (c != 0xfe0e && c != 0xfe0f && c != 0x200d) || base < 0 ||
         base >= run->glyphs->num_glyphs ||
         run->glyphs->log_clusters[base] >= index)
       continue;
+
     run->glyphs->log_clusters[i] = run->glyphs->log_clusters[base];
     run->glyphs->glyphs[i].attr.is_cluster_start = 0;
 
     /* An unsupported ZWJ ligature can retain several outlines. Keep its
      * following emoji in the same text cluster without moving any glyph. */
     int next = rtl ? i - 1 : i + 1;
+
     if (c == 0x200d && next >= 0 && next < run->glyphs->num_glyphs) {
       int following = run->glyphs->log_clusters[next];
+
       for (int g = next; g >= 0 && g < run->glyphs->num_glyphs &&
                          run->glyphs->log_clusters[g] == following;
            g += rtl ? -1 : 1) {
@@ -425,31 +465,39 @@ static void emoji_clusters(PangoGlyphItem* run, const char* text) {
   }
 }
 
+/* Calibrates the layout's glyph widths to the reference metrics. */
 rmr_status rmr_pango_calibrate(PangoLayout* layout, const rmr_limits* limits) {
   guint serial = pango_layout_get_serial(layout);
+
   if (GPOINTER_TO_UINT(
           g_object_get_data(G_OBJECT(layout), "rmrender-calibrated")) == serial)
     return RMR_OK;
 
   const char* text = pango_layout_get_text(layout);
   size_t length = strlen(text);
+
   if (length >= limits->maximum_plan_bytes / sizeof(int64_t))
     return RMR_ERR_LIMIT;
+
   int64_t* prefix = calloc(length + 1, sizeof *prefix);
+
   if (!prefix) return RMR_ERR_OUT_OF_MEMORY;
 
   PangoAttrList* original =
       pango_attr_list_ref(rmr_pango_source_attributes(layout));
   PangoAttrList* clean = pango_attr_list_copy(original);
   PangoAttrList* removed = pango_attr_list_filter(clean, is_spacing, nullptr);
+
   if (removed) pango_attr_list_unref(removed);
 
   /* Optional ligatures do not cross a change of explicit spacing in CoreText.
    * Keep them enabled within equal-spacing spans, including ff before i. */
   PangoAttrList* spacing_spans = pango_attr_list_copy(original);
   GSList* spans = pango_attr_list_get_attributes(spacing_spans);
+
   for (GSList* it = spans; it; it = it->next) {
     PangoAttribute* a = it->data;
+
     if (a->klass == &spacing_class) {
       size_t end = a->end_index < length ? a->end_index : length;
       bool multiple =
@@ -461,8 +509,10 @@ rmr_status rmr_pango_calibrate(PangoLayout* layout, const rmr_limits* limits) {
       feature->end_index = a->end_index;
       pango_attr_list_change(clean, feature);
     }
+
     pango_attribute_destroy(a);
   }
+
   g_slist_free(spans);
   pango_attr_list_unref(spacing_spans);
 
@@ -473,16 +523,21 @@ rmr_status rmr_pango_calibrate(PangoLayout* layout, const rmr_limits* limits) {
   serial = pango_layout_get_serial(layout);
 
   GSList* attrs = pango_attr_list_get_attributes(original);
+
   for (GSList* it = attrs; it; it = it->next) {
     PangoAttribute* a = it->data;
+
     if (a->klass == &spacing_class) {
       size_t end = a->end_index < length ? a->end_index : length;
+
       for (size_t at = a->start_index; at < end;
            at = (size_t)(g_utf8_next_char(text + at) - text))
         prefix[at + 1] = ((PangoAttrInt*)a)->value;
     }
+
     pango_attribute_destroy(a);
   }
+
   g_slist_free(attrs);
 
   for (size_t i = 1; i <= length; i++) prefix[i] += prefix[i - 1];
@@ -490,17 +545,21 @@ rmr_status rmr_pango_calibrate(PangoLayout* layout, const rmr_limits* limits) {
   for (GSList* line_it = pango_layout_get_lines(layout); line_it;
        line_it = line_it->next) {
     PangoLayoutLine* line = line_it->data;
+
     for (GSList* it = line->runs; it; it = it->next) {
       PangoGlyphItem* run = it->data;
       emoji_clusters(run, text);
       rmr_status status = synthetic_advances(run, text, length);
+
       if (status == RMR_OK) status = variable_advances(run);
+
       if (status != RMR_OK) {
         free(prefix);
         return status;
       }
 
       PangoGlyphItemIter cluster;
+
       for (gboolean valid =
                pango_glyph_item_iter_init_start(&cluster, run, text);
            valid; valid = pango_glyph_item_iter_next_cluster(&cluster)) {
@@ -511,18 +570,22 @@ rmr_status rmr_pango_calibrate(PangoLayout* layout, const rmr_limits* limits) {
         int64_t spacing =
             prefix[cluster.start_index + 1] - prefix[cluster.start_index];
         bool uniform = true;
+
         for (const char* at = text + cluster.start_index;
              at < text + cluster.end_index; at = g_utf8_next_char(at)) {
           size_t index = (size_t)(at - text);
           uniform &= prefix[index + 1] - prefix[index] == spacing;
         }
+
         width += uniform
                      ? spacing
                      : prefix[cluster.end_index] - prefix[cluster.start_index];
+
         if (width > INT_MAX || width < INT_MIN) {
           free(prefix);
           return RMR_ERR_LIMIT;
         }
+
         run->glyphs->glyphs[glyph].geometry.width = (int)width;
       }
     }
@@ -534,6 +597,7 @@ rmr_status rmr_pango_calibrate(PangoLayout* layout, const rmr_limits* limits) {
   return RMR_OK;
 }
 
+/* Returns the spacing between the clusters from `from` to `to`. */
 double rmr_pango_cluster_spacing(PangoLayout* layout, size_t from, size_t to) {
   const char* text = pango_layout_get_text(layout);
   PangoAttrIterator* it =
@@ -547,11 +611,15 @@ double rmr_pango_cluster_spacing(PangoLayout* layout, size_t from, size_t to) {
     size_t index = (size_t)(at - text);
     int start, end, spacing = 0;
     pango_attr_iterator_range(it, &start, &end);
+
     while (index >= (size_t)end && pango_attr_iterator_next(it))
       pango_attr_iterator_range(it, &start, &end);
+
     PangoAttribute* a = pango_attr_iterator_get(it, spacing_klass()->type);
+
     if (a) spacing = ((PangoAttrInt*)a)->value;
     if (at == text + from) first = spacing;
+
     uniform &= spacing == first;
     sum += spacing;
   }
@@ -573,6 +641,7 @@ double rmr_pango_cluster_adjustment(PangoGlyphItem* run, int cluster) {
   int x_scale, y_scale;
   hb_font_get_scale(font, &x_scale, &y_scale);
   double scale = (double)x_scale / hb_face_get_upem(face), delta_width = 0;
+
   if (count) {
     base = hb_font_create(face);
     hb_ot_font_set_funcs(base);
@@ -584,44 +653,58 @@ double rmr_pango_cluster_adjustment(PangoGlyphItem* run, int cluster) {
 
   for (int i = 0; i < run->glyphs->num_glyphs; i++) {
     PangoGlyphInfo g = run->glyphs->glyphs[i];
+
     if (run->glyphs->log_clusters[i] != cluster ||
         g.glyph >= PANGO_GLYPH_UNKNOWN_FLAG)
       continue;
+
     double nominal = hb_font_get_glyph_h_advance(font, g.glyph), delta;
+
     if (hb_ot_layout_get_glyph_class(face, g.glyph) ==
         HB_OT_LAYOUT_GLYPH_CLASS_MARK)
       nominal = 0;
     else if (count && rmr_hvar_delta(table, g.glyph, coords, count, &delta))
       nominal = (hb_font_get_glyph_h_advance(base, g.glyph) + delta) * scale;
+
     delta_width += g.geometry.width - nominal;
   }
 
   if (blob) hb_blob_destroy(blob);
   if (base) hb_font_destroy(base);
+
   return -.5 * delta_width / PANGO_SCALE;
 }
 
+/* Returns the caret adjustment at a text index. */
 double rmr_pango_caret_adjustment(PangoLayout* layout, size_t index) {
   const char* text = pango_layout_get_text(layout);
   size_t length = strlen(text);
+
   if (!index || index > length) return 0;
+
   const char* previous = g_utf8_find_prev_char(text, text + index);
+
   if (!previous) return 0;
 
   size_t at = (size_t)(previous - text);
   PangoAttrIterator* it =
       pango_attr_list_get_iterator(rmr_pango_source_attributes(layout));
   double adjustment = 0;
+
   do {
     int start, end;
     pango_attr_iterator_range(it, &start, &end);
+
     if (start >= 0 && (size_t)start <= at && end >= 0 && at < (size_t)end) {
       PangoAttribute* a = pango_attr_iterator_get(it, spacing_klass()->type);
+
       if (a)
         adjustment = -(double)((PangoAttrInt*)a)->value / PANGO_SCALE *
                      (index == length ? 1 : .5);
+
       break;
     }
+
   } while (pango_attr_iterator_next(it));
 
   pango_attr_iterator_destroy(it);
@@ -630,13 +713,16 @@ double rmr_pango_caret_adjustment(PangoLayout* layout, size_t index) {
              : adjustment;
 }
 
+/* Adds the font attributes of a text to an attribute list. */
 void rmr_pango_attributes(const rmr_linux_fonts* fonts, PangoAttrList* attrs,
                           rm_str text, size_t start, size_t end, double size,
                           rmr_type_face face, bool bold, bool italic) {
   int script = -1;
+
   for (size_t at = start; at < end;
        at = (size_t)(g_utf8_next_char(text.bytes + at) - text.bytes)) {
     gunichar c = g_utf8_get_char(text.bytes + at);
+
     if (strong(c)) {
       script = latin_character(c) ? -1 : character_script(c);
       break;
@@ -646,9 +732,11 @@ void rmr_pango_attributes(const rmr_linux_fonts* fonts, PangoAttrList* attrs,
   /* Keep the previous layer stable while the face attributes are overlaid. */
   PangoAttrList* previous_attrs = pango_attr_list_copy(attrs);
   PangoAttrIterator* previous_it = pango_attr_list_get_iterator(previous_attrs);
+
   for (size_t at = start; at < end;) {
     gunichar c = g_utf8_get_char(text.bytes + at);
     size_t next = (size_t)(g_utf8_next_char(text.bytes + at) - text.bytes);
+
     if (strong(c)) script = latin_character(c) ? -1 : character_script(c);
 
     char alias[64];
@@ -673,14 +761,18 @@ void rmr_pango_attributes(const rmr_linux_fonts* fonts, PangoAttrList* attrs,
     /* Apple overlays face attributes on the regular paragraph. A zero
      * adjustment leaves an existing kern attribute in place. */
     int applied = (int)lrint(kern * PANGO_SCALE);
+
     if (!applied) {
       int from, to;
       pango_attr_iterator_range(previous_it, &from, &to);
+
       while (to >= 0 && (size_t)to <= at &&
              pango_attr_iterator_next(previous_it))
         pango_attr_iterator_range(previous_it, &from, &to);
+
       PangoAttribute* previous =
           pango_attr_iterator_get(previous_it, spacing_klass()->type);
+
       if (previous) applied = ((PangoAttrInt*)previous)->value;
     }
 
@@ -697,13 +789,17 @@ void rmr_pango_attributes(const rmr_linux_fonts* fonts, PangoAttrList* attrs,
   /* Keycaps without VS16 are not emoji-presenting to Pango. Select one
    * font for the complete sequence and discard text-digit calibration. */
   if (fonts->has_emoji)
+
     for (size_t at = start; at < end;) {
       gunichar c = g_utf8_get_char(text.bytes + at);
       size_t next = (size_t)(g_utf8_next_char(text.bytes + at) - text.bytes);
+
       if ((c >= '0' && c <= '9') || c == '#' || c == '*') {
         size_t tail = next;
+
         if (tail < end && g_utf8_get_char(text.bytes + tail) == 0xfe0f)
           tail = (size_t)(g_utf8_next_char(text.bytes + tail) - text.bytes);
+
         if (tail < end && g_utf8_get_char(text.bytes + tail) == 0x20e3) {
           next = (size_t)(g_utf8_next_char(text.bytes + tail) - text.bytes);
           PangoAttribute* family = pango_attr_family_new("Noto Emoji");
@@ -716,10 +812,12 @@ void rmr_pango_attributes(const rmr_linux_fonts* fonts, PangoAttrList* attrs,
           pango_attr_list_change(attrs, spacing);
         }
       }
+
       at = next;
     }
 }
 
+/* The bundled font file names, indexed by face and style. */
 static const char* const names[] = {"NotoSans-Regular",
                                     "NotoSans-Bold",
                                     "NotoSans-Italic",
@@ -735,6 +833,7 @@ static const char* const names[] = {"NotoSans-Regular",
                                     "NotoSansThaiLooped-Variable",
                                     "NotoEmoji-Variable"};
 
+/* Checks at compile time that the font table matches the file names. */
 static_assert(sizeof names / sizeof *names ==
               sizeof((rmr_linux_fonts*)0)->fds /
                   sizeof((rmr_linux_fonts*)0)->fds[0]);
@@ -750,6 +849,7 @@ static void rmr_linux_fonts_free_locked(rmr_linux_fonts* f) {
   }
 
   for (size_t i = 0; i < 5; i++)
+
     if (f->base_characters[i]) FcCharSetDestroy(f->base_characters[i]);
 
   if (f->config) FcConfigDestroy(f->config);
@@ -775,6 +875,7 @@ static void rmr_linux_fonts_free_locked(rmr_linux_fonts* f) {
   free(f);
 }
 
+/* Frees a font set while holding the font lock. */
 void rmr_linux_fonts_free(rmr_linux_fonts* f) {
   rmr_linux_font_lock();
   rmr_linux_fonts_free_locked(f);
@@ -806,13 +907,16 @@ void rmr_linux_fonts_free(rmr_linux_fonts* f) {
  * before this library creates any font map. */
 static void default_config(const char* cache, FcConfig* config) {
   static gsize initialized;
+
   if (!g_once_init_enter(&initialized)) return;
+
   /* A sysroot would also prefix the absolute path set here. */
   if (!g_getenv("FONTCONFIG_FILE") && !g_getenv("FONTCONFIG_PATH") &&
       !g_getenv("FONTCONFIG_SYSROOT")) {
     /* A private configuration resolves the name without loading the
      * default one, which would report the very error being avoided. */
     FcChar8* found = FcConfigGetFilename(config, nullptr);
+
     if (found)
       FcStrFree(found);
     else {
@@ -824,13 +928,16 @@ static void default_config(const char* cache, FcConfig* config) {
       g_free(user);
 #endif
       char* file = cache ? rmr_font_cache_config(cache, nullptr) : nullptr;
+
       /* Fontconfig resolves a relative name against its own directories. */
       if (file && g_path_is_absolute(file))
         g_setenv("FONTCONFIG_FILE", file, false);
+
       g_free(file);
       g_free(directory);
     }
   }
+
   g_once_init_leave(&initialized, 1);
 }
 
@@ -840,8 +947,11 @@ static rmr_status rmr_linux_fonts_create_locked(const rmr_buffer* bytes,
                                                 rmr_linux_fonts** out,
                                                 rmr_error* e) {
   rmr_linux_fonts* f = calloc(1, sizeof *f);
+
   if (!f) return rmr_linux_error(e, RMR_ERR_OUT_OF_MEMORY, "font allocation");
+
   atomic_init(&f->references, 1);
+
   for (size_t i = 0; i < sizeof names / sizeof *names; i++) f->fds[i] = -1;
 
   /* Private configuration: do not initialize or scan the process-global
@@ -856,16 +966,19 @@ static rmr_status rmr_linux_fonts_create_locked(const rmr_buffer* bytes,
 #ifdef _WIN32
   /* %LOCALAPPDATA%\rmrender\fonts, or under XDG_DATA_HOME when set. */
   char* cache = nullptr;
+
   if (s == RMR_OK) {
     char* directory =
         g_build_filename(g_get_user_data_dir(), "rmrender", "fonts", nullptr);
     cache = rmr_font_cache_directory(directory);
     g_free(directory);
+
     if (!cache) {
       s = RMR_ERR_BACKEND;
       snprintf(failure, sizeof failure, "%s",
                "font cache directory unavailable or without an ASCII path");
     } else
+
       default_config(cache, f->config);
   }
 #else
@@ -874,6 +987,7 @@ static rmr_status rmr_linux_fonts_create_locked(const rmr_buffer* bytes,
 
   for (size_t i = 0; i < sizeof names / sizeof *names && s == RMR_OK; i++) {
     rmr_asset_view v = {bytes[i].bytes, bytes[i].size};
+
     if (!v.size) continue;
 
 #ifdef _WIN32
@@ -881,6 +995,7 @@ static rmr_status rmr_linux_fonts_create_locked(const rmr_buffer* bytes,
      * per-map file could never be deleted; reuse the content-addressed one. */
     GError* error = nullptr;
     f->paths[i] = rmr_font_cache_file(cache, v.bytes, v.size, &error);
+
     if (!f->paths[i]) {
       snprintf(failure, sizeof failure, "font %s: cache file: %s", names[i],
                error ? error->message : "unknown failure");
@@ -902,20 +1017,27 @@ static rmr_status rmr_linux_fonts_create_locked(const rmr_buffer* bytes,
     }
 
     size_t at = 0;
+
     while (at < v.size) {
       ssize_t n = write(f->fds[i], v.bytes + at, v.size - at);
+
       if (n < 0 && errno == EINTR) continue;
+
       if (n <= 0) {
         s = RMR_ERR_BACKEND;
         break;
       }
+
       at += (size_t)n;
     }
+
     if (s != RMR_OK) break;
 #ifndef __linux__
     /* Named files need only their paths to stay alive after the write. */
     if (!g_close(f->fds[i], nullptr)) s = RMR_ERR_BACKEND;
+
     f->fds[i] = -1;
+
     if (s != RMR_OK) break;
 #endif
 #endif
@@ -928,6 +1050,7 @@ static rmr_status rmr_linux_fonts_create_locked(const rmr_buffer* bytes,
     /* Fontconfig stores FC_FILE with forward slashes. Match that spelling
      * when identifying the face whose charset drives our calibration. */
     for (char* c = f->paths[i]; *c; c++)
+
       if (*c == '\\') *c = '/';
 #endif
     const char* path = f->paths[i];
@@ -938,14 +1061,18 @@ static rmr_status rmr_linux_fonts_create_locked(const rmr_buffer* bytes,
       /* Fontconfig gives no reason; whether the file opens is the usual one. */
       int fd = g_open(path, O_RDONLY, 0);
       int code = errno;
+
       if (fd >= 0) g_close(fd, nullptr);
+
       snprintf(failure, sizeof failure, "font %s: Fontconfig cannot add it%s%s",
                names[i], fd >= 0 ? "" : ": ", fd >= 0 ? "" : g_strerror(code));
     } else if (i < 5) {
       FcFontSet* set = FcConfigGetFonts(f->config, FcSetApplication);
+
       for (int j = 0; set && j < set->nfont; j++) {
         FcChar8* file = nullptr;
         FcCharSet* characters = nullptr;
+
         if (FcPatternGetString(set->fonts[j], FC_FILE, 0, &file) ==
                 FcResultMatch &&
             !strcmp((const char*)file, path) &&
@@ -955,6 +1082,7 @@ static rmr_status rmr_linux_fonts_create_locked(const rmr_buffer* bytes,
           break;
         }
       }
+
       if (!f->base_characters[i]) {
         snprintf(failure, sizeof failure,
                  "font %s: no Fontconfig face of that file with a charset",
@@ -974,6 +1102,7 @@ static rmr_status rmr_linux_fonts_create_locked(const rmr_buffer* bytes,
 #endif
   if (s == RMR_OK) {
     f->map = pango_cairo_font_map_new_for_font_type(CAIRO_FONT_TYPE_FT);
+
     if (!f->map) {
       snprintf(failure, sizeof failure, "%s", "Pango font map unavailable");
       s = RMR_ERR_BACKEND;
@@ -994,6 +1123,7 @@ static rmr_status rmr_linux_fonts_create_locked(const rmr_buffer* bytes,
   return RMR_OK;
 }
 
+/* Creates a font set by resolving its font files through a callback. */
 rmr_status rmr_linux_fonts_create(rmr_font_resolve_fn resolve, void* context,
                                   const rmr_limits* given,
                                   rmr_linux_fonts** out, rmr_error* e) {
@@ -1005,52 +1135,65 @@ rmr_status rmr_linux_fonts_create(rmr_font_resolve_fn resolve, void* context,
   rmr_buffer bytes[sizeof names / sizeof *names] = {0};
   size_t total = 0;
   rmr_status status = RMR_OK;
+
   /* Host callbacks can wait for other text callers. Gather their bytes
    * before locking, copying each view before the next callback can reuse it. */
   for (size_t i = 0; i < sizeof names / sizeof *names; i++) {
     rmr_asset_view v = {0};
     status = resolve(context, names[i], &v);
+
     /* Emoji remains optional; malformed or oversized resources do not. */
     if (i == 13 && (status == RMR_ERR_UNSUPPORTED ||
                     (status == RMR_OK && !v.bytes && !v.size))) {
       status = RMR_OK;
       continue;
     }
+
     if (status != RMR_OK) break;
+
     if (!v.bytes || !v.size) {
       status = RMR_ERR_UNSUPPORTED;
       break;
     }
+
     if (v.size > l.maximum_plan_bytes - total || v.size > PTRDIFF_MAX) {
       status = RMR_ERR_LIMIT;
       break;
     }
+
     bytes[i].bytes = malloc(v.size);
+
     if (!bytes[i].bytes) {
       status = RMR_ERR_OUT_OF_MEMORY;
       break;
     }
+
     memcpy(bytes[i].bytes, v.bytes, v.size);
     bytes[i].size = v.size;
     total += v.size;
   }
+
   if (status == RMR_OK) {
     rmr_linux_font_lock();
     status = rmr_linux_fonts_create_locked(bytes, out, e);
     rmr_linux_font_unlock();
   } else
+
     rmr_linux_error(e, status, "font resources could not be loaded");
+
   for (size_t i = 0; i < sizeof names / sizeof *names; i++)
     rmr_buffer_free(&bytes[i]);
+
   return status;
 }
 
 #include "../../adapters/rmr_files.h"
 
+/* The directory a font set is loaded from. */
 typedef struct {
-  const char* directory;
-  rmr_buffer bytes;
-  size_t maximum;
+  const char* directory; /* The directory the font files are read from. */
+  rmr_buffer bytes;      /* The font file read last. */
+  size_t maximum;        /* The largest font file accepted, in bytes. */
 } directory_fonts;
 
 /* Font resolver reading name as a .ttf file from ctx's directory into its
@@ -1063,9 +1206,11 @@ static rmr_status resolve_directory(void* ctx, const char* name,
                                    d->maximum, &d->bytes);
 
   if (s == RMR_OK) *out = (rmr_asset_view){d->bytes.bytes, d->bytes.size};
+
   return s;
 }
 
+/* Creates a font set from the bundled font files in a directory. */
 rmr_status rmr_linux_fonts_create_directory(const char* directory,
                                             const rmr_limits* l,
                                             rmr_linux_fonts** out,
@@ -1073,6 +1218,7 @@ rmr_status rmr_linux_fonts_create_directory(const char* directory,
   if (!directory)
     return rmr_linux_error(e, RMR_ERR_INVALID_ARGUMENT,
                            "missing font directory");
+
   directory_fonts d = {.directory = directory,
                        .maximum = l ? l->maximum_plan_bytes
                                     : rmr_limits_default().maximum_plan_bytes};
@@ -1082,6 +1228,7 @@ rmr_status rmr_linux_fonts_create_directory(const char* directory,
   return s;
 }
 
+/* Creates a Pango layout for a text in a font set. */
 PangoLayout* rmr_pango_layout(const rmr_linux_fonts* fonts, rm_str text,
                               double size, rmr_type_face face, bool bold,
                               bool italic) {

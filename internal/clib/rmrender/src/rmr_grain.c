@@ -7,6 +7,7 @@
 
 #include "rmr_internal.h"
 
+/* Checks that grain points are finite and within the limits. */
 rmr_status rmr_grain_validate(const rmr_grain_point* p, size_t n, rmr_limits l,
                               rmr_error* e) {
   if ((!p && n) || !isfinite(l.maximum_coordinate) ||
@@ -19,6 +20,7 @@ rmr_status rmr_grain_validate(const rmr_grain_point* p, size_t n, rmr_limits l,
     return rmr_fail(e, RMR_ERR_LIMIT, 0, "grain point limit");
 
   for (size_t i = 0; i < n; i++)
+
     if (!rmr_point_valid((rmr_point){p[i].x, p[i].y}, l.maximum_coordinate) ||
         !isfinite(p[i].width) || p[i].width < 0 || p[i].width > l.maximum_width)
       return rmr_fail(e, RMR_ERR_INVALID_ARGUMENT, i, "invalid grain point");
@@ -26,15 +28,20 @@ rmr_status rmr_grain_validate(const rmr_grain_point* p, size_t n, rmr_limits l,
   return RMR_OK;
 }
 
+/* Computes the bounding box of grain points. */
 rmr_status rmr_grain_box(const rmr_grain_point* p, size_t n,
                          const rmr_limits* given, rmr_rect* out, rmr_error* e) {
   rmr_limits l = given ? *given : rmr_limits_default();
+
   if (!out || !n)
     return rmr_fail(e, RMR_ERR_INVALID_ARGUMENT, 0, "empty grain bounds");
+
   rmr_status s = rmr_grain_validate(p, n, l, e);
+
   if (s != RMR_OK) return s;
 
   double x0 = p[0].x, y0 = p[0].y, x1 = x0, y1 = y0;
+
   for (size_t i = 0; i < n; i++) {
     double h = (double)p[i].width / 2 + 1;
     x0 = fmin(x0, p[i].x - h);
@@ -48,6 +55,7 @@ rmr_status rmr_grain_box(const rmr_grain_point* p, size_t n,
   return RMR_OK;
 }
 
+/* Frees the mask bytes and zeroes the mask; a null pointer is a no-op. */
 void rmr_mask_free(rmr_mask* m) {
   if (m) {
     free(m->bytes);
@@ -55,6 +63,7 @@ void rmr_mask_free(rmr_mask* m) {
   }
 }
 
+/* Allocates the mask that covers a box. */
 rmr_status rmr_mask_layout(rmr_rect box, rmr_limits l, rmr_mask* out,
                            rmr_error* e) {
   if (!out ||
@@ -71,6 +80,7 @@ rmr_status rmr_mask_layout(rmr_rect box, rmr_limits l, rmr_mask* out,
 
   size_t w = (size_t)box.width, h = (size_t)box.height,
          stride = (w * 2 + 7) / 8;
+
   if (stride * h * 2 > l.maximum_bitmap_bytes ||
       stride * h * 2 > l.maximum_plan_bytes)
     return rmr_fail(e, RMR_ERR_LIMIT, 0, "mask byte limit");

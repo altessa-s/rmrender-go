@@ -16,6 +16,7 @@
  * lengths fit. */
 void rm_write_line_item(rm_buf* out, const rm_draft_stroke* stroke,
                         rm_wid parent, rm_wid id, rm_wid left, rm_wid right);
+/* Check that the item's enclosing lengths fit its wire size. */
 bool rmi_line_item_wire_fits(const rm_draft_stroke* stroke, rm_wid parent,
                              rm_wid id, rm_wid left, rm_wid right);
 

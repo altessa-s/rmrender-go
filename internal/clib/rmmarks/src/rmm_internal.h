@@ -10,6 +10,7 @@
 
 #include "rmmarks/rmmarks.h"
 
+/* Opaque owner of every allocation behind one result. */
 typedef struct rmm_arena rmm_arena;
 
 /* Creates an empty arena. Returns nullptr on allocation failure. */
@@ -34,10 +35,11 @@ void* rmm_arena_calloc(rmm_arena* arena, size_t count, size_t size);
 char* rmm_arena_strndup(rmm_arena* arena, const char* bytes, size_t length);
 
 #ifdef RMMARKS_TESTING
-/* Makes the arena fail its count-th allocation from now on, for tests. */
+/* Lets count more allocations succeed and fails the one after them, once,
+ * for tests; SIZE_MAX disarms the hook. */
 void rmm_test_fail_after(size_t count);
 
-/* True if a pending rmm_test_fail_after threshold has been hit. */
+/* True once an allocation armed by rmm_test_fail_after has been failed. */
 bool rmm_test_did_fail(void);
 #endif
 

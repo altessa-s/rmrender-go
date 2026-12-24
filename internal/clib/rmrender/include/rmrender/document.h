@@ -6,12 +6,18 @@
 #define RMR_DOCUMENT_H
 #include "rmrender.h"
 
+/* A page of a document with its template, its source page and whether the
+ * source was refused. */
 typedef struct {
+  /* The page id and the name of its template. */
   const char *id, *template_name;
-  size_t source_page;
+  size_t source_page; /* Index of the page in the source PDF. */
+  /* Whether the page has a source page, and whether it had one that was
+   * refused. */
   bool has_source, refused_source;
 } rmr_document_page;
 
+/* The page layout of a document, built from its .content description. */
 typedef struct rmr_document_layout rmr_document_layout;
 
 /* Decode .content, owning strings. CRDT idx ordering is stable, first living

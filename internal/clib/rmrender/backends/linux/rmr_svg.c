@@ -6,6 +6,7 @@
 
 #include "rmr_linux_internal.h"
 
+/* Captures the path a Cairo context holds into a path. */
 rmr_status rmr_linux_path_capture(cairo_t* cr, const rmr_limits* limits,
                                   rmr_path* path) {
   if (!cr || !limits || !path || path->count > limits->maximum_elements)
@@ -13,6 +14,7 @@ rmr_status rmr_linux_path_capture(cairo_t* cr, const rmr_limits* limits,
 
   cairo_path_t* native = cairo_copy_path(cr);
   cairo_new_path(cr);
+
   if (native->status != CAIRO_STATUS_SUCCESS) {
     rmr_status s = native->status == CAIRO_STATUS_NO_MEMORY
                        ? RMR_ERR_OUT_OF_MEMORY
@@ -22,23 +24,28 @@ rmr_status rmr_linux_path_capture(cairo_t* cr, const rmr_limits* limits,
   }
 
   size_t count = 0;
+
   for (int i = 0; i < native->num_data; i += native->data[i].header.length)
     count++;
 
   rmr_status s = RMR_OK;
+
   if (count > limits->maximum_elements - path->count)
     s = RMR_ERR_LIMIT;
   else if (count) {
     rmr_element* joined =
         realloc(path->elements, (path->count + count) * sizeof *joined);
+
     if (!joined)
       s = RMR_ERR_OUT_OF_MEMORY;
     else {
       path->elements = joined;
+
       for (int i = 0; i < native->num_data;
            i += native->data[i].header.length) {
         const cairo_path_data_t* d = &native->data[i];
         rmr_element* v = &path->elements[path->count++];
+
         switch (d->header.type) {
           case CAIRO_PATH_MOVE_TO:
           case CAIRO_PATH_LINE_TO:
@@ -70,6 +77,7 @@ rmr_status rmr_linux_path_capture(cairo_t* cr, const rmr_limits* limits,
 static rmr_status text_outline_locked(void* context, const rmr_text_view* text,
                                       const rmr_limits* limits, rmr_path* out) {
   (void)context;
+
   if (!text || !limits || !out || (!text->utf8 && text->size) ||
       text->size > 65536 || !isfinite(text->font_size) ||
       text->font_size <= 0 || text->font_size > 100000 ||
@@ -105,9 +113,11 @@ static rmr_status text_outline_locked(void* context, const rmr_text_view* text,
     *out = path;
   else
     rmr_path_free(&path);
+
   return s;
 }
 
+/* Converts text to an outline for the SVG output. */
 static rmr_status text_outline(void* context, const rmr_text_view* text,
                                const rmr_limits* limits, rmr_path* out) {
   rmr_linux_font_lock();
@@ -125,6 +135,7 @@ static rmr_status raster(void* context, const rmr_plan* plan,
                                    nullptr, out, nullptr);
 }
 
+/* Renders plans to SVG on the Linux backend. */
 rmr_status rmr_linux_svg(const rmr_plan* const* plans, const rmr_sheet* sheets,
                          size_t count, double raster_dpi,
                          const rmr_limits* limits, rmr_cancel_fn cancel,

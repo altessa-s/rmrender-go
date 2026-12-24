@@ -12,7 +12,9 @@
 #include "rm_scene.h"
 #include "rmlines/parser.h"
 
+/* The bit of a face byte that marks a run as bold. */
 constexpr uint8_t FACE_BOLD = 1u;
+/* The bit of a face byte that marks a run as italic. */
 constexpr uint8_t FACE_ITALIC = 2u;
 
 /* Neighbouring characters of one face gathered into a stretch. Plain text
@@ -23,27 +25,39 @@ static rm_status build_faces(rm_arena* arena, const rmi_line_build* line,
   *out_runs = nullptr;
   *out_count = 0;
   size_t scalars = line->faces.count;
+
   if (scalars == 0) return RM_OK;
   if (scalars > (size_t)INT32_MAX) return RM_ERR_MALFORMED_PAGE;
+
   const uint8_t* marks = line->faces.data;
 
   size_t runs = 0;
+
   for (size_t start = 0; start < scalars;) {
     uint8_t face = marks[start];
     size_t end = start + 1;
+
     while (end < scalars && marks[end] == face) end += 1;
+
     if (face != 0) runs += 1;
+
     start = end;
   }
+
   if (runs == 0) return RM_OK;
 
   rm_face_run* out = rm_arena_alloc(arena, runs * sizeof *out);
+
   if (out == nullptr) return RM_ERR_OUT_OF_MEMORY;
+
   size_t written = 0;
+
   for (size_t start = 0; start < scalars;) {
     uint8_t face = marks[start];
     size_t end = start + 1;
+
     while (end < scalars && marks[end] == face) end += 1;
+
     if (face != 0) {
       out[written++] = (rm_face_run){
           .start = (int32_t)start,
@@ -52,8 +66,10 @@ static rm_status build_faces(rm_arena* arena, const rmi_line_build* line,
           .italic = (face & FACE_ITALIC) != 0,
       };
     }
+
     start = end;
   }
+
   *out_runs = out;
   *out_count = runs;
   return RM_OK;
@@ -68,24 +84,33 @@ static rm_status build_faces(rm_arena* arena, const rmi_line_build* line,
 static rm_status apply_styles(const rmi_scene* ctx, rm_paragraph* paragraphs,
                               size_t count) {
   if (!ctx->text.styles.count || count == 0) return RM_OK;
+
   rm_crdt_id* stamps = calloc(count, sizeof *stamps);
+
   if (!stamps) return RM_ERR_OUT_OF_MEMORY;
+
   for (size_t i = 0; i < ctx->text.styles.count; i += 1) {
     const rmi_style_entry* entry = rm_vec_at(&ctx->text.styles, i);
     size_t line;
+
     if (rm_crdt_equal(entry->key, RM_CRDT_NONE)) {
       line = 0;
     } else {
       uint64_t line_u64;
+
       if (!rm_idmap_get(&ctx->text.style_line_of_key, entry->key, &line_u64))
         continue;
+
       line = (size_t)line_u64;
     }
+
     if (line >= count || rm_stamp_newer(stamps[line], entry->stamp)) continue;
+
     stamps[line] = entry->stamp;
     paragraphs[line].has_format = true;
     paragraphs[line].format = entry->format;
   }
+
   free(stamps);
   return RM_OK;
 }
@@ -96,17 +121,21 @@ static rm_status build_text_block(rmi_scene* ctx, rm_text_block* out) {
   size_t count = ctx->text.lines.count;
   rm_paragraph* paragraphs =
       rm_arena_calloc(ctx->arena, count == 0 ? 1 : count, sizeof *paragraphs);
+
   if (paragraphs == nullptr) return RM_ERR_OUT_OF_MEMORY;
 
   for (size_t i = 0; i < count; i += 1) {
     const rmi_line_build* line = rm_vec_at(&ctx->text.lines, i);
     char* text = rm_arena_strndup(ctx->arena, (const char*)line->text.bytes,
                                   line->text.count);
+
     if (text == nullptr) return RM_ERR_OUT_OF_MEMORY;
+
     paragraphs[i].text = (rm_str){.bytes = text, .length = line->text.count};
     RM_TRY(build_faces(ctx->arena, line, &paragraphs[i].faces,
                        &paragraphs[i].face_count));
   }
+
   RM_TRY(apply_styles(ctx, paragraphs, count));
 
   *out = (rm_text_block){
@@ -141,9 +170,11 @@ static rm_status assemble(rmi_scene* ctx, rm_page* page,
 
   const rmi_scene_item* items = ctx->items.data;
   size_t drawable = 0;
+
   for (size_t i = 0; i < ctx->items.count; i += 1) {
     if (items[i].kind == ITEM_STROKE) drawable += 1;
   }
+
   if (strokes.count != drawable) {
     RM_LOG_DEBUGF("page: %zu strokes on hidden or deleted layers are not drawn",
                   drawable - strokes.count);
@@ -155,9 +186,11 @@ static rm_status assemble(rmi_scene* ctx, rm_page* page,
    * more takes a font and a column width. Both belong to drawing, so the
    * number travels to the renderer. */
   rm_stroke* out_strokes = nullptr;
+
   if (strokes.count != 0) {
     out_strokes =
         rm_arena_alloc(ctx->arena, strokes.count * sizeof *out_strokes);
+
     if (out_strokes == nullptr) {
       status = RM_ERR_OUT_OF_MEMORY;
       goto done;
@@ -165,10 +198,12 @@ static rm_status assemble(rmi_scene* ctx, rm_page* page,
   }
 
   size_t anchored = 0;
+
   for (size_t i = 0; i < strokes.count; i += 1) {
     const rmi_ordered_stroke* entry = rm_vec_at(&strokes, i);
     out_strokes[i] = items[entry->item].stroke;
     rm_text_anchor place;
+
     if (rmi_scene_anchor_under(ctx, entry->parent, &place)) {
       out_strokes[i].has_anchor = true;
       out_strokes[i].anchor = place;
@@ -181,24 +216,29 @@ static rm_status assemble(rmi_scene* ctx, rm_page* page,
    * rather than dropped in silence, because a page that quietly loses a
    * picture looks like a page that never had one. */
   rm_page_image* out_images = nullptr;
+
   if (images.count != 0) {
     out_images = rm_arena_calloc(ctx->arena, images.count, sizeof *out_images);
+
     if (out_images == nullptr) {
       status = RM_ERR_OUT_OF_MEMORY;
       goto done;
     }
   }
+
   size_t image_count = 0;
 
   for (size_t i = 0; i < images.count; i += 1) {
     const rmi_placed_image* entry = rm_vec_at(&images, i);
     const rm_str* name =
         rmi_scene_attachment_name(ctx, items[entry->item].image_key);
+
     if (name == nullptr) {
       RM_LOG_ERRORF(
           "page: an image without a name in the attachment map is lost");
       continue;
     }
+
     rm_page_image* image = &out_images[image_count++];
     image->file = *name;
     memcpy(image->vertices, items[entry->item].vertices,
@@ -213,13 +253,16 @@ static rm_status assemble(rmi_scene* ctx, rm_page* page,
   }
 
   rm_highlight* out_highlights = nullptr;
+
   if (glyphs.count != 0) {
     out_highlights =
         rm_arena_alloc(ctx->arena, glyphs.count * sizeof *out_highlights);
+
     if (out_highlights == nullptr) {
       status = RM_ERR_OUT_OF_MEMORY;
       goto done;
     }
+
     memcpy(out_highlights, glyphs.data, glyphs.count * sizeof *out_highlights);
   }
 
@@ -240,6 +283,7 @@ static rm_status assemble(rmi_scene* ctx, rm_page* page,
       .root_document_visible = ctx->root_document_visible,
       .arena = ctx->arena,
   };
+
   if (ctx->has_text) {
     status = build_text_block(ctx, &page->text);
     page->has_text = status == RM_OK;
@@ -263,8 +307,10 @@ static bool is_bidi_scalar(uint32_t cp) {
          (cp >= 0x2066u && cp <= 0x2069u);
 }
 
+/* Free the arrays of a flat map; the map itself is not freed. */
 void rmi_text_flat_map_free(rmi_text_flat_map* map) {
   if (map == nullptr) return;
+
   free(map->ids);
   free(map->scalars);
   free(map->faces);
@@ -288,6 +334,7 @@ static rm_status build_text_flat_map(const rmi_scene* ctx, const rm_page* page,
   rm_idmap_init(&out->pos_of);
   rm_idmap_init(&out->ambiguous_ids);
   rm_idmap_init(&out->newline_ambiguous_ids);
+
   if (!page->has_text) return RM_OK;
 
   rm_idmap seen_nl = {0};
@@ -309,48 +356,60 @@ static rm_status build_text_flat_map(const rmi_scene* ctx, const rm_page* page,
   out->is_inline_image = calloc(total_scalars == 0 ? 1u : total_scalars,
                                 sizeof *out->is_inline_image);
   out->byte_at = calloc(total_scalars + 1u, sizeof *out->byte_at);
+
   if (!out->paras || !out->ids || !out->scalars || !out->faces ||
       !out->para_idx || !out->is_inline_image || !out->byte_at)
     goto fail;
 
   size_t total_bytes = 0;
+
   for (size_t p = 0; p < para_count; p += 1) {
     out->paras[p].has_format = page->text.paragraphs[p].has_format;
     out->paras[p].format = page->text.paragraphs[p].format;
+
     if (page->text.paragraphs[p].text.length > SIZE_MAX - total_bytes) {
       status = RM_ERR_TOO_MANY_TO_NUMBER;
       goto fail;
     }
+
     total_bytes += page->text.paragraphs[p].text.length;
+
     if (p + 1u < para_count) {
       if (total_bytes == SIZE_MAX) {
         status = RM_ERR_TOO_MANY_TO_NUMBER;
         goto fail;
       }
+
       total_bytes += 1u;
     }
   }
+
   if (total_bytes == SIZE_MAX) {
     status = RM_ERR_TOO_MANY_TO_NUMBER;
     goto fail;
   }
+
   out->utf8 = malloc(total_bytes + 1u);
+
   if (!out->utf8) goto fail;
 
   const rm_crdt_id* flat_ids = ctx->text.flat_ids.data;
   const uint8_t* flat_inline = ctx->text.flat_inline_image.data;
   size_t k = 0;
   size_t byte_pos = 0;
+
   for (size_t p = 0; p < para_count; p += 1) {
     const rm_paragraph* para = &page->text.paragraphs[p];
     const rmi_line_build* line = rm_vec_at(&ctx->text.lines, p);
     const uint8_t* faces = line->faces.data;
     size_t scalar_in_para = 0;
     size_t at = 0;
+
     while (at < para->text.length) {
       uint32_t scalar = 0;
       size_t next =
           rm_utf8_next(para->text.bytes, para->text.length, at, &scalar);
+
       if (k >= total_scalars) {
         status = RM_ERR_UNVERIFIED;
         goto fail;
@@ -363,13 +422,17 @@ static rm_status build_text_flat_map(const rmi_scene* ctx, const rm_page* page,
           scalar_in_para < line->faces.count ? faces[scalar_in_para] : 0u;
       out->para_idx[k] = p;
       out->is_inline_image[k] = flat_inline[k] != 0;
+
       if (is_bidi_scalar(scalar)) out->paras[p].has_bidi = true;
+
       out->byte_at[k] = byte_pos;
       memcpy(out->utf8 + byte_pos, para->text.bytes + at, next - at);
       byte_pos += next - at;
+
       if (!rm_crdt_equal(id, RM_CRDT_NONE)) {
         if (rm_idmap_contains(&out->pos_of, id)) {
           if (!rm_idmap_set(&out->ambiguous_ids, id, 1)) goto fail;
+
         } else if (!rm_idmap_set(&out->pos_of, id, k)) {
           goto fail;
         }
@@ -379,6 +442,7 @@ static rm_status build_text_flat_map(const rmi_scene* ctx, const rm_page* page,
       k += 1u;
       at = next;
     }
+
     if (p + 1u < para_count) {
       if (k >= total_scalars) {
         status = RM_ERR_UNVERIFIED;
@@ -393,18 +457,23 @@ static rm_status build_text_flat_map(const rmi_scene* ctx, const rm_page* page,
       out->is_inline_image[k] = false;
       out->byte_at[k] = byte_pos;
       out->utf8[byte_pos++] = '\n';
+
       if (!rm_crdt_equal(id, RM_CRDT_NONE)) {
         if (rm_idmap_contains(&out->pos_of, id)) {
           if (!rm_idmap_set(&out->ambiguous_ids, id, 1)) goto fail;
+
         } else if (!rm_idmap_set(&out->pos_of, id, k)) {
           goto fail;
         }
+
         if (rm_idmap_contains(&seen_nl, id)) {
           if (!rm_idmap_set(&out->newline_ambiguous_ids, id, 1)) goto fail;
+
         } else if (!rm_idmap_set(&seen_nl, id, 1)) {
           goto fail;
         }
       }
+
       k += 1u;
     }
   }
@@ -415,9 +484,11 @@ static rm_status build_text_flat_map(const rmi_scene* ctx, const rm_page* page,
   size_t pcursor = 0;
   rm_crdt_id pid;
   uint64_t pval;
+
   while (rm_idmap_next(&ctx->text.place_ambiguous, &pcursor, &pid, &pval)) {
     if (!rm_idmap_set(&out->ambiguous_ids, pid, 1)) goto fail;
   }
+
   rm_idmap_free(&seen_nl);
   return RM_OK;
 
@@ -437,6 +508,7 @@ rm_status rmi_parse_page_with_edit_state(const uint8_t* data, size_t size,
   if (out_error != nullptr) *out_error = (rm_error){.status = RM_OK};
   if (out_map != nullptr) *out_map = (rmi_text_flat_map){0};
   if (out_edit_removed != nullptr) rm_idmap_init(out_edit_removed);
+
   if (data == nullptr || out_page == nullptr) {
     rmi_error_set(out_error, RM_ERR_INVALID_ARGUMENT, 0, 0, nullptr);
     return RM_ERR_INVALID_ARGUMENT;
@@ -464,15 +536,20 @@ rm_status rmi_parse_page_with_edit_state(const uint8_t* data, size_t size,
 
   rm_status status;
   rm_page* page = rm_arena_alloc(ctx.arena, sizeof *page);
+
   if (page == nullptr) {
     status = RM_ERR_OUT_OF_MEMORY;
     goto fail;
   }
+
   memset(page, 0, sizeof *page);
   status = assemble(&ctx, page, out_edit_removed);
+
   if (status != RM_OK) goto fail;
+
   if (out_map != nullptr) {
     status = build_text_flat_map(&ctx, page, out_map);
+
     if (status != RM_OK) goto fail;
   }
 
@@ -483,17 +560,21 @@ rm_status rmi_parse_page_with_edit_state(const uint8_t* data, size_t size,
 fail:
   if (out_edit_removed != nullptr) rm_idmap_free(out_edit_removed);
   if (out_map != nullptr) rmi_text_flat_map_free(out_map);
+
   rmi_scene_destroy(&ctx);
   rmi_error_set(out_error, status, 0, 0, nullptr);
   return status;
 }
 
+/* Parse the bytes of one `.rm` page into a page that the caller frees with
+ * rm_page_free. */
 rm_status rm_parse_page(const uint8_t* data, size_t size, rm_page** out_page,
                         rm_error* out_error) {
   return rmi_parse_page_with_edit_state(data, size, out_page, nullptr, nullptr,
                                         out_error);
 }
 
+/* Free a page and everything it owns. Null is ignored. */
 void rm_page_free(rm_page* page) {
   if (page == nullptr) return;
 
@@ -501,18 +582,26 @@ void rm_page_free(rm_page* page) {
   rm_arena_destroy(page->arena);
 }
 
+/* Set the page's template name to a repaired copy of `name`, or clear it when
+ * null. */
 rm_status rm_page_set_template(rm_page* page, const char* name) {
   if (page == nullptr) return RM_ERR_INVALID_ARGUMENT;
+
   if (name == nullptr) {
     page->has_template_name = false;
     page->template_name = (rm_str){.bytes = "", .length = 0};
     return RM_OK;
   }
+
   size_t raw_length = strlen(name);
   size_t bound = rm_utf8_repair_bound(raw_length);
+
   if (!bound) return RM_ERR_OUT_OF_MEMORY;
+
   char* copy = rm_arena_alloc(page->arena, bound);
+
   if (copy == nullptr) return RM_ERR_OUT_OF_MEMORY;
+
   size_t repaired = rm_utf8_repair(name, raw_length, copy);
   page->has_template_name = true;
   page->template_name = (rm_str){.bytes = copy, .length = repaired};

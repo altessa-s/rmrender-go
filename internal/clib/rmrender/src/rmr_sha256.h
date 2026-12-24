@@ -17,17 +17,20 @@
 #define RMR_SHA256_ARM 1
 #endif
 
+/* A SHA-256 digest. */
 typedef struct {
-  uint8_t bytes[32];
+  uint8_t bytes[32]; /* The 32 digest bytes. */
 } rmr_sha256_digest;
 
+/* The SHA-256 hashing state. */
 typedef struct {
-  uint32_t state[8];
-  uint64_t length; /* bytes taken */
+  uint32_t state[8]; /* The eight 32-bit words of the hash state. */
+  uint64_t length;   /* bytes taken */
   uint8_t block[64];
   size_t used; /* bytes waiting in block */
 } rmr_sha256;
 
+/* The SHA-256 round constants. */
 static const uint32_t rmr_sha256_k[64] = {
     0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1,
     0x923f82a4, 0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3,
@@ -41,6 +44,7 @@ static const uint32_t rmr_sha256_k[64] = {
     0x5b9cca4f, 0x682e6ff3, 0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208,
     0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2};
 
+/* Starts a SHA-256 hash. */
 static inline void rmr_sha256_init(rmr_sha256* h) {
   static const uint32_t initial[8] = {0x6a09e667, 0xbb67ae85, 0x3c6ef372,
                                       0xa54ff53a, 0x510e527f, 0x9b05688c,
@@ -50,6 +54,7 @@ static inline void rmr_sha256_init(rmr_sha256* h) {
   h->used = 0;
 }
 
+/* Rotates a 32-bit word right. */
 static inline uint32_t rmr_sha256_rotate(uint32_t x, unsigned n) {
   return (x >> n) | (x << (32 - n));
 }
@@ -59,31 +64,41 @@ static inline void rmr_sha256_blocks(uint32_t state[8], const uint8_t* p,
                                      size_t count) {
 #ifdef RMR_SHA256_ARM
   uint32x4_t abcd = vld1q_u32(state), efgh = vld1q_u32(state + 4);
+
   for (; count; count--, p += 64) {
     uint32x4_t m[4];
+
     for (unsigned i = 0; i < 4; i++)
       m[i] = vreinterpretq_u32_u8(vrev32q_u8(vld1q_u8(p + 16 * i)));
+
     uint32x4_t a0 = abcd, e0 = efgh;
+
     for (unsigned i = 0; i < 16; i++) {
       uint32x4_t w = vaddq_u32(m[i % 4], vld1q_u32(rmr_sha256_k + 4 * i));
+
       if (i < 12)
         m[i % 4] = vsha256su1q_u32(vsha256su0q_u32(m[i % 4], m[(i + 1) % 4]),
                                    m[(i + 2) % 4], m[(i + 3) % 4]);
+
       uint32x4_t before = abcd;
       abcd = vsha256hq_u32(abcd, efgh, w);
       efgh = vsha256h2q_u32(efgh, before, w);
     }
+
     abcd = vaddq_u32(abcd, a0);
     efgh = vaddq_u32(efgh, e0);
   }
+
   vst1q_u32(state, abcd);
   vst1q_u32(state + 4, efgh);
 #else
   for (; count; count--, p += 64) {
     uint32_t w[64];
+
     for (unsigned i = 0; i < 16; i++)
       w[i] = (uint32_t)p[4 * i] << 24 | (uint32_t)p[4 * i + 1] << 16 |
              (uint32_t)p[4 * i + 2] << 8 | (uint32_t)p[4 * i + 3];
+
     for (unsigned i = 16; i < 64; i++) {
       uint32_t s0 = rmr_sha256_rotate(w[i - 15], 7) ^
                     rmr_sha256_rotate(w[i - 15], 18) ^ (w[i - 15] >> 3);
@@ -91,8 +106,10 @@ static inline void rmr_sha256_blocks(uint32_t state[8], const uint8_t* p,
                     rmr_sha256_rotate(w[i - 2], 19) ^ (w[i - 2] >> 10);
       w[i] = w[i - 16] + s0 + w[i - 7] + s1;
     }
+
     uint32_t a = state[0], b = state[1], c = state[2], d = state[3],
              e = state[4], f = state[5], g = state[6], k = state[7];
+
     for (unsigned i = 0; i < 64; i++) {
       uint32_t t1 = k +
                     (rmr_sha256_rotate(e, 6) ^ rmr_sha256_rotate(e, 11) ^
@@ -110,6 +127,7 @@ static inline void rmr_sha256_blocks(uint32_t state[8], const uint8_t* p,
       b = a;
       a = t1 + t2;
     }
+
     state[0] += a;
     state[1] += b;
     state[2] += c;
@@ -126,22 +144,29 @@ static inline void rmr_sha256_blocks(uint32_t state[8], const uint8_t* p,
 static inline void rmr_sha256_update(rmr_sha256* h, const void* bytes,
                                      size_t n) {
   if (!n) return;
+
   const uint8_t* p = bytes;
   h->length += n;
+
   if (h->used) {
     size_t room = 64 - h->used, part = n < room ? n : room;
     memcpy(h->block + h->used, p, part);
     h->used += part;
     p += part;
     n -= part;
+
     if (h->used < 64) return;
+
     rmr_sha256_blocks(h->state, h->block, 1);
     h->used = 0;
   }
+
   rmr_sha256_blocks(h->state, p, n / 64);
   p += n / 64 * 64;
   n %= 64;
+
   if (n) memcpy(h->block, p, n);
+
   h->used = n;
 }
 
@@ -151,15 +176,21 @@ static inline rmr_sha256_digest rmr_sha256_final(rmr_sha256* h) {
   uint8_t pad = 0x80;
   rmr_sha256_update(h, &pad, 1);
   pad = 0;
+
   while (h->used != 56) rmr_sha256_update(h, &pad, 1);
+
   /* The length fills the block's last eight bytes. */
   for (unsigned i = 0; i < 8; i++)
     h->block[56 + i] = (uint8_t)(bits >> (56 - 8 * i));
+
   rmr_sha256_blocks(h->state, h->block, 1);
   rmr_sha256_digest d;
+
   for (unsigned i = 0; i < 8; i++)
+
     for (unsigned k = 0; k < 4; k++)
       d.bytes[4 * i + k] = (uint8_t)(h->state[i] >> (24 - 8 * k));
+
   return d;
 }
 

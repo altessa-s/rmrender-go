@@ -35,6 +35,7 @@ RMR_API rmr_status rmr_linux_pdf_overlay_marks(
     const rmr_pdf_options* options, rmr_cancel_fn cancel, void* context,
     const rmr_output* output, rmr_buffer* out, rmr_pdf_report* report,
     rmr_error* error);
+/* Appends marks to a source PDF as an incremental update. */
 RMR_API rmr_status rmr_linux_pdf_incremental_marks(
     const rmr_linux_pdf_source* source, const rmr_pdf_page* pages, size_t count,
     const rmr_pdf_marks* marks, const rmr_limits* limits,
@@ -50,6 +51,7 @@ RMR_API rmr_status rmr_linux_pdf_update_marks(
     const rmr_pdf_options* options, rmr_cancel_fn cancel, void* context,
     bool fresh, const rmr_output* output, rmr_buffer* out,
     rmr_pdf_incremental_report* report, rmr_error* error);
+/* Recomposes a source PDF from its pages with marks drawn on them. */
 RMR_API rmr_status rmr_linux_pdf_recompose_marks(
     const rmr_linux_pdf_source* source, const rmr_pdf_page* pages, size_t count,
     const rmr_pdf_marks* marks, const rmr_limits* limits,

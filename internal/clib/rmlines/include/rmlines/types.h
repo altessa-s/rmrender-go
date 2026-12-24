@@ -31,10 +31,14 @@ extern "C" {
  * platform: a platform's own rectangle and size come with a tie to that
  * platform, and a library of bytes should not need one. */
 typedef struct rm_rect {
+  /* Left edge, top edge, width and height, in the units of the surrounding
+   * page. */
   double x, y, width, height;
 } rm_rect;
 
+/* A width and a height, in the units of the surrounding page. */
 typedef struct rm_size {
+  /* Width and height. */
   double width, height;
 } rm_size;
 
@@ -42,7 +46,9 @@ typedef struct rm_size {
  * counted, so that it reaches `printf` without a copy. `length` excludes the
  * terminator. */
 typedef struct rm_str {
+  /* First byte of the text; never null for a non-empty string. */
   const char* bytes;
+  /* Number of bytes before the terminator. */
   size_t length;
 } rm_str;
 
@@ -50,7 +56,10 @@ typedef struct rm_str {
 /* Errors                                                              */
 /* ------------------------------------------------------------------ */
 
+/* The outcome of a read, a write or an edit. RM_OK is success; everything else
+ * names one reason for failure. */
 typedef enum rm_status : int {
+  /* The call succeeded. */
   RM_OK = 0,
   /* The stream is shorter than a header, or a block declares a length past
    * the end of the file. A field that fails inside a block costs that block
@@ -76,6 +85,7 @@ typedef enum rm_status : int {
    * one stroke, so the block is stepped over and the loss is counted in
    * `rm_page.skipped_blocks`. */
   RM_ERR_MALFORMED_PAGE,
+  /* An allocation failed. */
   RM_ERR_OUT_OF_MEMORY,
   /* Writing: a mark or a placed image is fastened to a paragraph the draft
    * does not have. Written anyway, the ink would hang on nothing and vanish
@@ -85,6 +95,7 @@ typedef enum rm_status : int {
    * name. Past the limit two different items would be handed one counter,
    * and the file cannot tell two meanings of one counter apart. */
   RM_ERR_TOO_MANY_TO_NUMBER,
+  /* An argument was null, out of range or otherwise unusable. */
   RM_ERR_INVALID_ARGUMENT,
   /* Editing: an identifier asked for is not on the page as a living stroke
    * or highlight — the page is not the one it was read from, or the item is
@@ -107,6 +118,7 @@ typedef enum rm_status : int {
 /* What went wrong, with the one number or phrase that makes it actionable.
  * Every field but `status` is only as meaningful as `status` says. */
 typedef struct rm_error {
+  /* Which failure this is; RM_OK when the call succeeded. */
   rm_status status;
   /* Header generation for RM_ERR_UNSUPPORTED_VERSION (saturated to INT_MAX
    * when the header declares >= INT_MAX), minimum reader version for
@@ -136,25 +148,45 @@ RM_API const char* rm_status_string(rm_status status);
  * How a tool draws — how it blends over what is already drawn, and whether it
  * is stroked instead of filled — belongs to a renderer. */
 typedef enum rm_pen_tool : int32_t {
+  /* A tool number this library has not seen. */
   RM_TOOL_UNKNOWN = -1,
+  /* First-generation paintbrush. */
   RM_TOOL_PAINTBRUSH_1 = 0,
+  /* First-generation pencil. */
   RM_TOOL_PENCIL_1 = 1,
+  /* First-generation ballpoint pen. */
   RM_TOOL_BALLPOINT_1 = 2,
+  /* First-generation marker. */
   RM_TOOL_MARKER_1 = 3,
+  /* First-generation fineliner. */
   RM_TOOL_FINELINER_1 = 4,
+  /* First-generation highlighter. */
   RM_TOOL_HIGHLIGHTER_1 = 5,
+  /* The stroke eraser, which removes whole strokes. */
   RM_TOOL_ERASER = 6,
+  /* First-generation mechanical pencil. */
   RM_TOOL_MECHANICAL_PENCIL_1 = 7,
+  /* The area eraser, which cuts strokes where it passes. */
   RM_TOOL_ERASER_AREA = 8,
+  /* Second-generation paintbrush. */
   RM_TOOL_PAINTBRUSH_2 = 12,
+  /* Second-generation mechanical pencil. */
   RM_TOOL_MECHANICAL_PENCIL_2 = 13,
+  /* Second-generation pencil. */
   RM_TOOL_PENCIL_2 = 14,
+  /* Second-generation ballpoint pen; its ink thins with pen speed. */
   RM_TOOL_BALLPOINT_2 = 15,
+  /* Second-generation marker. */
   RM_TOOL_MARKER_2 = 16,
+  /* Second-generation fineliner. */
   RM_TOOL_FINELINER_2 = 17,
+  /* Second-generation highlighter. */
   RM_TOOL_HIGHLIGHTER_2 = 18,
+  /* Calligraphy pen. */
   RM_TOOL_CALIGRAPHY = 21,
+  /* Eraser that only acts inside a mask. */
   RM_TOOL_MASKED_ERASER = 22,
+  /* Shader, the translucent fill tool. */
   RM_TOOL_SHADER = 23,
 } rm_pen_tool;
 
@@ -177,19 +209,33 @@ RM_API bool rm_pen_tool_is_highlighter(rm_pen_tool tool);
  * palettes over one set of indexes (pen, highlighter, text highlight), and
  * each has to be taken from the tablet's own output rather than guessed. */
 typedef enum rm_pen_color : int32_t {
+  /* Black. */
   RM_COLOR_BLACK = 0,
+  /* Gray. */
   RM_COLOR_GRAY = 1,
+  /* White. */
   RM_COLOR_WHITE = 2,
+  /* Yellow. */
   RM_COLOR_YELLOW = 3,
+  /* Green. */
   RM_COLOR_GREEN = 4,
+  /* Pink. */
   RM_COLOR_PINK = 5,
+  /* Blue. */
   RM_COLOR_BLUE = 6,
+  /* Red. */
   RM_COLOR_RED = 7,
+  /* Gray used where strokes overlap. */
   RM_COLOR_GRAY_OVERLAP = 8,
+  /* The text highlight index; an explicit `argb` usually accompanies it. */
   RM_COLOR_HIGHLIGHT = 9,
+  /* A second green. */
   RM_COLOR_GREEN_2 = 10,
+  /* Cyan. */
   RM_COLOR_CYAN = 11,
+  /* Magenta. */
   RM_COLOR_MAGENTA = 12,
+  /* A second yellow. */
   RM_COLOR_YELLOW_2 = 13,
   /* The highlighter's blue and orange under indexes of their own. The
    * tablet's palette names them (`HighlighterBlue = 0xFFBEEAFE`,
@@ -197,7 +243,9 @@ typedef enum rm_pen_color : int32_t {
    * with no `argb` beside it; some pages spell the same two colours as 9
    * plus `argb`. Desktop 3.29 also names gray at index 16. */
   RM_COLOR_HIGHLIGHTER_BLUE = 14,
+  /* Highlighter orange. */
   RM_COLOR_HIGHLIGHTER_ORANGE = 15,
+  /* Highlighter gray. */
   RM_COLOR_HIGHLIGHTER_GRAY = 16,
 } rm_pen_color;
 
@@ -231,17 +279,25 @@ constexpr double RM_INK_FAINT_ALPHA = 0.25098;
  * unknown is read as plain text rather than guessed at — a wrong marker is
  * worse than none. */
 typedef enum rm_paragraph_style : int32_t {
+  /* A style number this library does not know. */
   RM_PARA_UNKNOWN = -1,
+  /* The tablet's default paragraph style. */
   RM_PARA_BASIC = 0,
+  /* Plain body text. */
   RM_PARA_PLAIN = 1,
+  /* Top-level heading. */
   RM_PARA_HEADING = 2,
   /* Headings of the second and the third level: the tablet has three, and
    * `tag 1` covers the lower two. Which one it is, `tag 2` and `tag 3` say
    * (`rm_paragraph_format_heading_level`). */
   RM_PARA_SUBHEADING = 3,
+  /* A bullet list item. */
   RM_PARA_BULLET = 4,
+  /* A bullet list item nested under another. */
   RM_PARA_BULLET_NESTED = 5,
+  /* A checkbox list item that is not ticked. */
   RM_PARA_CHECKBOX = 6,
+  /* A checkbox list item that is ticked. */
   RM_PARA_CHECKBOX_CHECKED = 7,
   /* An item of a list nested under another. The value says the family, and
    * `tag 3` of the same record says how deep. The bullet's nested value is
@@ -255,6 +311,7 @@ typedef enum rm_paragraph_style : int32_t {
   /* A numbered list. The number itself is nowhere in the file — the tablet
    * counts the consecutive items and so must a renderer. */
   RM_PARA_NUMBERED = 10,
+  /* A numbered list item nested under another. */
   RM_PARA_NUMBERED_NESTED = 11,
   /* The paragraph that holds an image in the flow of the text: one object
    * replacement character between two newlines. How it is drawn is not
@@ -264,9 +321,13 @@ typedef enum rm_paragraph_style : int32_t {
 
 /* Which family of list a style belongs to, whatever its level. */
 typedef enum rm_list_family : int32_t {
+  /* The paragraph is not an item of any list. */
   RM_LIST_NONE = -1,
+  /* Bullet list. */
   RM_LIST_BULLET = 0,
+  /* Checkbox list. */
   RM_LIST_CHECKBOX = 1,
+  /* Numbered list. */
   RM_LIST_NUMBERED = 2,
 } rm_list_family;
 
@@ -295,9 +356,14 @@ typedef struct rm_paragraph_format {
    * value we do not know is kept rather than dropped: dropping it loses the
    * paragraph's own indent along with the marker. */
   uint8_t raw;
+  /* Whether `second` (tag 2) is present. */
   bool has_second;
+  /* Value of tag 2 of the style record. */
   uint8_t second;
+  /* Whether `third` (tag 3) is present. */
   bool has_third;
+  /* Value of tag 3 of the style record, whose high bits carry the tick state.
+   */
   uint32_t third;
 } rm_paragraph_format;
 
@@ -345,9 +411,13 @@ RM_API bool rm_paragraph_format_has_ticked_nested_items(
  * The range counts Unicode scalars of the line it belongs to, from nought,
  * and is half-open: [start, end). */
 typedef struct rm_face_run {
+  /* First Unicode scalar of the run, counted from nought in its line. */
   int32_t start;
+  /* One past the last Unicode scalar of the run. */
   int32_t end;
+  /* Whether the run is bold. */
   bool bold;
+  /* Whether the run is italic. */
   bool italic;
 } rm_face_run;
 
@@ -357,12 +427,16 @@ typedef struct rm_face_run {
  * than kept in parallel tables keyed by line number, so they cannot drift
  * apart, and a caller walking the text has one thing to walk. */
 typedef struct rm_paragraph {
+  /* The text of the line, without its newline. */
   rm_str text;
+  /* Whether the file carried a style record for this paragraph. */
   bool has_format;
+  /* The style record; meaningful only when `has_format` is set. */
   rm_paragraph_format format;
   /* The bold and italic stretches of this line. Plain text yields none:
    * most of a page is plain. */
   const rm_face_run* faces;
+  /* Number of entries in `faces`. */
   size_t face_count;
 } rm_paragraph;
 
@@ -380,14 +454,19 @@ typedef struct rm_text_block {
   /* Where the text begins, in the page's own coordinates: x counted from
    * the middle of the sheet, y growing downwards. */
   double origin_x;
+  /* Vertical origin of the text, in page units. */
   double origin_y;
+  /* The lines of the block, in reading order. */
   const rm_paragraph* paragraphs;
+  /* Number of entries in `paragraphs`. */
   size_t paragraph_count;
   /* How wide the column of text is, in page units, when the file declares
    * it. The tablet writes it twice — as this field and through the origin —
    * and this one is the better of the two: deriving the width from the
    * origin holds only while the column is centred on the sheet. */
   bool has_column_width;
+  /* Width of the text column in page units; meaningful only when
+   * `has_column_width` is set. */
   double column_width;
 } rm_text_block;
 
@@ -401,8 +480,11 @@ typedef struct rm_text_block {
  * `rm_paragraph_format_has_ticked_nested_items`). RM_CHECKBOX_NONE is this
  * library's, for a line that is not an item of a checkbox list. */
 typedef enum rm_checkbox_state : int32_t {
+  /* The line is not an item of a checkbox list. */
   RM_CHECKBOX_NONE = -1,
+  /* The box is empty. */
   RM_CHECKBOX_UNTICKED = 0,
+  /* The box is ticked. */
   RM_CHECKBOX_TICKED = 1,
   /* Some of the nested items are ticked and some are not. */
   RM_CHECKBOX_PARTIAL = 2,
@@ -439,6 +521,7 @@ typedef struct rm_text_anchor {
    * layout gives; where it is not — a caret on the boundary of two writing
    * directions — it is the only right answer. The vertical stays computed. */
   bool has_origin_x;
+  /* Horizontal origin of the text, counted from the middle of the sheet. */
   double origin_x;
 } rm_text_anchor;
 
@@ -457,7 +540,9 @@ typedef struct rm_text_anchor {
  * Spelled `author:counter` as a string, for a consumer that has to carry it
  * without knowing this type. */
 typedef struct rm_item_id {
+  /* The editor that made the item. */
   uint8_t author;
+  /* The editor's running count; unique together with `author`. */
   uint64_t counter;
 } rm_item_id;
 
@@ -477,6 +562,7 @@ RM_API bool rm_item_id_parse(const char* text, rm_item_id* out);
  * the coordinates, the width, the pressure and — for the second ballpoint,
  * whose ink thins as the pen speeds up — the speed. */
 typedef struct rm_stroke_point {
+  /* Position on the page, line width in file units and pen pressure. */
   float x, y, width, pressure;
   /* The pen's speed in version two's scale: the raw uint16. The tablet
    * reads it where a reader would expect the width — the ballpoint's ink
@@ -490,20 +576,27 @@ typedef struct rm_stroke_point {
 typedef struct rm_stroke {
   /* RM_TOOL_UNKNOWN when the file named a tool this library does not know. */
   rm_pen_tool tool;
+  /* Palette index of the stroke, used when no explicit colour is set. */
   rm_pen_color color;
+  /* Multiplier the tablet applies to the tool's base width. */
   double thickness_scale;
+  /* The sampled points of the stroke, in drawing order. */
   const rm_stroke_point* points;
+  /* Number of entries in `points`. */
   size_t point_count;
   /* The explicit colour from the file, 0xAARRGGBB, when the page carries
    * one. Where it is set it wins over `color`: it is the only record of a
    * colour the palette does not name. */
   bool has_argb;
+  /* Explicit colour as 0xAARRGGBB; meaningful only when `has_argb` is set. */
   uint32_t argb;
   /* The place in the typed text this stroke's coordinates are counted from,
    * when they are counted from the text rather than from the sheet. A place
    * and not a shift, and that is the point: turning one into the other
    * takes a font and a column width, and both belong to drawing. */
   bool has_anchor;
+  /* The place in the text the coordinates are counted from; meaningful only
+   * when `has_anchor` is set. */
   rm_text_anchor anchor;
   /* What the page calls this stroke: the handle an edit finds it by. */
   rm_item_id id;
@@ -516,6 +609,8 @@ typedef struct rm_stroke {
    * pieces of one source as one stroke, so the translucent shader does not
    * deepen where they meet. Absent on every other stroke. */
   bool has_source_id;
+  /* The stroke this one was cut from; meaningful only when `has_source_id` is
+   * set. */
   rm_item_id source_id;
 } rm_stroke;
 
@@ -532,18 +627,22 @@ typedef struct rm_highlight {
   /* The bands, in the page's own coordinates — the same space the strokes
    * live in. */
   const rm_rect* rectangles;
+  /* Number of entries in `rectangles`. */
   size_t rectangle_count;
+  /* Palette index of the highlight, used when no explicit colour applies. */
   rm_pen_color color;
   /* The explicit colour some pages carry, as on a stroke: where it is set
    * and `(argb & 0x00FFFFFFu) != 0`, it wins over `color`; renderers ignore
    * `argb` values with all-zero RGB (`(argb & 0x00FFFFFFu) == 0`, such as
    * placeholder `0xFF000000`). */
   bool has_argb;
+  /* Explicit colour as 0xAARRGGBB; meaningful only when `has_argb` is set. */
   uint32_t argb;
   /* The words under the marker, as the tablet copied them out of the text
    * layer. Not needed to draw — the page underneath carries them — but the
    * only way to say what was highlighted without reading the PDF back. */
   bool has_text;
+  /* The highlighted words; meaningful only when `has_text` is set. */
   rm_str text;
   /* What the page calls this highlight: the handle an edit finds it by. */
   rm_item_id id;
@@ -553,6 +652,7 @@ typedef struct rm_highlight {
  * of the texture it pins there. The texture coordinates run 0…1, so the quad
  * can crop the image as well as move and scale it. */
 typedef struct rm_image_vertex {
+  /* Page position (x, y) and texture position (u, v) of the corner. */
   double x, y, u, v;
 } rm_image_vertex;
 
@@ -577,6 +677,8 @@ typedef struct rm_page_image {
    * handwriting does, and its vertices are then counted from the pen at
    * that anchor rather than from the sheet. */
   bool has_anchor;
+  /* The place in the text the image is fastened to; meaningful only when
+   * `has_anchor` is set. */
   rm_text_anchor anchor;
 } rm_page_image;
 
@@ -586,17 +688,22 @@ typedef struct rm_page_image {
  * page and lives exactly as long as it does. One `rm_page_free` releases the
  * lot; nothing inside is freed on its own. */
 typedef struct rm_page {
+  /* The strokes of the page, in drawing order. */
   const rm_stroke* strokes;
+  /* Number of entries in `strokes`. */
   size_t stroke_count;
   /* Markers over imported-PDF text or notebook typed-text glyph ranges. */
   const rm_highlight* highlights;
+  /* Number of entries in `highlights`. */
   size_t highlight_count;
   /* The images placed on the page, in the scene's order. A page of captures
    * carries nothing else — unread, it would come out blank. */
   const rm_page_image* images;
+  /* Number of entries in `images`. */
   size_t image_count;
   /* The typed text, if the page has any. */
   bool has_text;
+  /* The typed text; meaningful only when `has_text` is set. */
   rm_text_block text;
   /* How many strokes were positioned from the text rather than from the
    * sheet. Diagnostic, like `skipped_blocks`: anchored handwriting that
@@ -605,7 +712,8 @@ typedef struct rm_page {
    * parsing one. A number makes the difference visible. */
   size_t anchored_strokes;
   /* The blocks we did not understand: unknown types, and known ones whose
-   * body failed to parse. Counted so that a silent loss of content is
+   * body failed to parse. Conflicting RootText blocks add one loss for
+   * the ambiguous sequence. Counted so that a silent loss of content is
    * visible. The three service blocks every page opens with are not counted
    * — nothing in them is drawn, so stepping over them is no loss. */
   size_t skipped_blocks;
@@ -614,11 +722,13 @@ typedef struct rm_page {
    * own background, so the parser never sets this — `rm_page_set_template`
    * is for the layer that does hold documents. */
   bool has_template_name;
+  /* Name of the template; meaningful only when `has_template_name` is set. */
   rm_str template_name;
   /* The sheet size declared by the page itself in the scene info block.
    * More accurate than what `.content` writes; absent on files without such
    * a block. */
   bool has_paper_size;
+  /* Sheet size in page units; meaningful only when `has_paper_size` is set. */
   rm_size paper_size;
   /* Whether the page's template is shown. The user can hide the background
    * on the tablet, and a renderer that ignores the flag shows the template
@@ -643,8 +753,11 @@ typedef struct rm_page {
  * declared width of that box, and as `tag 9` of the scene block, which stores
  * the setting rather than the width. The three have to agree. */
 typedef enum rm_text_column : int32_t {
+  /* The narrowest column. */
   RM_COLUMN_NARROW = 0,
+  /* The middle column. */
   RM_COLUMN_MEDIUM = 1,
+  /* The widest column. */
   RM_COLUMN_WIDE = 2,
 } rm_text_column;
 

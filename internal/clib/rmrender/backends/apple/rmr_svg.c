@@ -9,12 +9,15 @@
 
 #include "rmr_apple_internal.h"
 
+/* The SVG element list under construction. */
 typedef struct {
-  rmr_element* elements;
+  rmr_element* elements; /* The path elements built so far. */
+  /* Count, table size and the most elements allowed. */
   size_t count, capacity, maximum;
-  CGAffineTransform map;
+  CGAffineTransform map; /* The transform applied to each point. */
+  /* The current point and the start of the current subpath. */
   CGPoint current, start;
-  rmr_status status;
+  rmr_status status; /* The first error the conversion hit. */
 } builder;
 
 /* Appends one element, growing the builder within its element limit. */
@@ -28,12 +31,16 @@ static void append(builder* b, rmr_element element) {
 
   if (b->count == b->capacity) {
     size_t capacity = b->capacity ? b->capacity * 2 : 64;
+
     if (capacity > b->maximum) capacity = b->maximum;
+
     rmr_element* grown = realloc(b->elements, capacity * sizeof *grown);
+
     if (!grown) {
       b->status = RMR_ERR_OUT_OF_MEMORY;
       return;
     }
+
     b->elements = grown;
     b->capacity = capacity;
   }
@@ -93,10 +100,12 @@ static void run_outline(builder* b, CTRunRef run, CGAffineTransform map) {
   CFIndex count = CTRunGetGlyphCount(run);
   CTFontRef font =
       CFDictionaryGetValue(CTRunGetAttributes(run), kCTFontAttributeName);
+
   if (count <= 0 || !font) return;
 
   CGGlyph* glyphs = malloc((size_t)count * sizeof *glyphs);
   CGPoint* positions = malloc((size_t)count * sizeof *positions);
+
   if (!glyphs || !positions) {
     b->status = RMR_ERR_OUT_OF_MEMORY;
     free(glyphs);
@@ -116,7 +125,9 @@ static void run_outline(builder* b, CTRunRef run, CGAffineTransform map) {
 
   for (CFIndex i = 0; i < count && b->status == RMR_OK; i++) {
     CGPathRef glyph = CTFontCreatePathForGlyph(font, glyphs[i], nullptr);
+
     if (!glyph) continue;
+
     b->map = CGAffineTransformConcat(
         CGAffineTransformMakeTranslation(positions[i].x, positions[i].y),
         space);
@@ -128,6 +139,7 @@ static void run_outline(builder* b, CTRunRef run, CGAffineTransform map) {
   free(positions);
 }
 
+/* Converts a Core Text line to an outline path. */
 rmr_status rmr_apple_line_outline(CTLineRef line, CGAffineTransform map,
                                   const rmr_limits* limits, rmr_path* path) {
   if (!line || !limits || !path || path->count > limits->maximum_elements)
@@ -135,12 +147,14 @@ rmr_status rmr_apple_line_outline(CTLineRef line, CGAffineTransform map,
 
   builder b = {.maximum = limits->maximum_elements - path->count};
   CFArrayRef runs = CTLineGetGlyphRuns(line);
+
   for (CFIndex i = 0; i < CFArrayGetCount(runs) && b.status == RMR_OK; i++)
     run_outline(&b, CFArrayGetValueAtIndex(runs, i), map);
 
   if (b.status == RMR_OK && b.count) {
     rmr_element* joined =
         realloc(path->elements, (path->count + b.count) * sizeof *joined);
+
     if (!joined)
       b.status = RMR_ERR_OUT_OF_MEMORY;
     else {
@@ -159,12 +173,14 @@ rmr_status rmr_apple_line_outline(CTLineRef line, CGAffineTransform map,
 static rmr_status text_outline(void* context, const rmr_text_view* text,
                                const rmr_limits* limits, rmr_path* out) {
   (void)context;
+
   if (!text || !limits || !out) return RMR_ERR_INVALID_ARGUMENT;
   if (!text->size) return RMR_OK;
 
   CTLineRef line = nullptr;
   rmr_status s = rmr_apple_text_line(text->utf8, text->size, text->font_size,
                                      (rmr_color){0, 0, 0, 1}, &line);
+
   if (s != RMR_OK) return s;
 
   rmr_path path = {0};
@@ -177,6 +193,7 @@ static rmr_status text_outline(void* context, const rmr_text_view* text,
     *out = path;
   else
     rmr_path_free(&path);
+
   return s;
 }
 
@@ -189,6 +206,7 @@ static rmr_status raster(void* context, const rmr_plan* plan,
                                    nullptr, out, nullptr);
 }
 
+/* Renders plans to SVG on the Apple backend. */
 rmr_status rmr_apple_svg(const rmr_plan* const* plans, const rmr_sheet* sheets,
                          size_t count, double raster_dpi,
                          const rmr_limits* limits, rmr_cancel_fn cancel,

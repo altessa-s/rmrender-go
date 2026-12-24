@@ -25,14 +25,19 @@ static double unit(int64_t x, int64_t y, uint64_t salt) {
   return (double)(hash(x, y, salt) >> 11) * 0x1p-53;
 }
 
+/* Returns a fixed pseudo-random noise value in [0, 1) for an integer position,
+ * the same on every run. */
 double rmr_grain_noise(int64_t x, int64_t y) {
   return unit(x, y, UINT64_C(0x6772617068697465));
 }
 
+/* Returns the pseudo-random stamp variant for a rounded position, or 0 for
+ * coordinates that are not finite or beyond 1e12. */
 unsigned int rmr_stamp_variant(float x, float y) {
   if (!isfinite(x) || !isfinite(y) || fabs((double)x) > 1e12 ||
       fabs((double)y) > 1e12)
     return 0;
+
   uint64_t bits = (uint64_t)(int64_t)roundf(x) + (uint64_t)(int64_t)roundf(y);
   bits = (bits ^ (bits >> 30)) * UINT64_C(0xBF58476D1CE4E5B9);
   bits = (bits ^ (bits >> 27)) * UINT64_C(0x94D049BB133111EB);
@@ -59,13 +64,16 @@ static double density(rmr_grain grain, double p) {
   const double (*table)[2] = grain == RMR_GRAIN_BRISTLE ? brush : pencil;
   size_t count = grain == RMR_GRAIN_BRISTLE ? sizeof brush / sizeof *brush
                                             : sizeof pencil / sizeof *pencil;
+
   if (p <= table[0][0]) return table[0][1];
 
   for (size_t i = 1; i < count; i++)
+
     if (p < table[i][0])
       return table[i - 1][1] +
              (table[i][1] - table[i - 1][1]) *
                  ((p - table[i - 1][0]) / (table[i][0] - table[i - 1][0]));
+
   return table[count - 1][1];
 }
 
@@ -98,7 +106,9 @@ static bool cells(double low, double high, size_t count, size_t* first,
                   size_t* last) {
   double a = fmax(ceil(low - .5), 0),
          b = fmin(floor(high - .5), (double)count - 1);
+
   if (!isfinite(a) || !isfinite(b) || a > b) return false;
+
   *first = (size_t)a;
   *last = (size_t)b;
   return true;
@@ -109,6 +119,7 @@ static bool cells(double low, double high, size_t count, size_t* first,
 static bool sample(rmr_grain grain, int64_t x, int64_t y, unsigned value,
                    double width) {
   double p = (double)(value - 1) / 253;
+
   if (grain == RMR_GRAIN_NOISE || grain == RMR_GRAIN_BRISTLE)
     return rmr_grain_noise(x, y) < density(grain, p);
 
@@ -118,6 +129,7 @@ static bool sample(rmr_grain grain, int64_t x, int64_t y, unsigned value,
   unsigned a = (unsigned)(h & 3), b = (a + 1 + (unsigned)((h >> 2) % 3)) & 3;
   size_t bit = (size_t)(((uint64_t)y & 63) * 64 + ((uint64_t)x & 63));
   uint8_t mask = (uint8_t)(0x80u >> (bit & 7));
+
   if (grain == RMR_GRAIN_STAMP) {
     size_t family = p < .6 ? 0 : p < .85 ? 1 : 2;
     return ((rmr_pencil_tiles[family * 4 + a][bit / 8] |
@@ -130,6 +142,7 @@ static bool sample(rmr_grain grain, int64_t x, int64_t y, unsigned value,
          unit(x, y, salt) >= share;
 }
 
+/* Builds the grain mask of a stroke from its points. */
 rmr_status rmr_grain_mask(const rmr_grain_point* points, size_t count,
                           rmr_grain grain, rmr_rect box,
                           const rmr_unit_raster* raster,
@@ -145,19 +158,23 @@ rmr_status rmr_grain_mask(const rmr_grain_point* points, size_t count,
 
   rmr_limits limits = given ? *given : rmr_limits_default();
   rmr_status status = rmr_grain_validate(points, count, limits, error);
+
   if (status != RMR_OK) return status;
 
   rmr_mask m;
   status = rmr_mask_layout(box, limits, &m, error);
+
   if (status != RMR_OK) return status;
 
   size_t w = m.width / 2, h = m.height / 2, area = w * h,
          bytes = m.stride * m.height;
+
   if (area > limits.maximum_plan_bytes - bytes)
     return rmr_fail(error, RMR_ERR_LIMIT, 0, "grain map memory limit");
 
   uint8_t* map = rmr_calloc(area, 1);
   m.bytes = rmr_alloc(bytes);
+
   if (!map || !m.bytes) {
     free(map);
     free(m.bytes);
@@ -169,13 +186,16 @@ rmr_status rmr_grain_mask(const rmr_grain_point* points, size_t count,
   size_t work = 0;
   bool moved = false;
   float sum = 0;
+
   for (size_t i = 0; i < count; i++) sum += (float)(points[i].width * 4);
+
   double mean =
       count ? rmr_clamp((double)sum / (double)count / 4, .7, 200) : .7;
 
   // The final iteration is the stationary streak's disc if no segment moved.
   for (size_t i = 1; i <= count; i++) {
     bool stationary = i == count;
+
     if (stationary && (grain != RMR_GRAIN_STREAK || moved)) break;
 
     rmr_grain_point a = points[stationary ? 0 : i - 1],
@@ -185,12 +205,15 @@ rmr_status rmr_grain_mask(const rmr_grain_point* points, size_t count,
     // Run length accumulates Float point differences; capsules use Double.
     double fx = (double)(b.x - a.x), fy = (double)(b.y - a.y);
     double advance = sqrt(fx * fx + fy * fy);
+
     if (grain == RMR_GRAIN_STREAK && !stationary && !(advance > 0)) continue;
     if (!stationary) moved = true;
+
     double radius =
         fmax(a.width, b.width) / 2 + (grain == RMR_GRAIN_STREAK ? 0 : 1);
 
     size_t top, bottom, left, right;
+
     if (!cells(fmin(ay, ay + ey) - radius - box.y,
                fmax(ay, ay + ey) + radius - box.y, h, &top, &bottom) ||
         !cells(fmin(ax, ax + ex) - radius - box.x,
@@ -205,6 +228,7 @@ rmr_status rmr_grain_mask(const rmr_grain_point* points, size_t count,
 
     for (size_t row = top; row <= bottom; row++) {
       double cy = box.y + (double)row + .5 - ay;
+
       for (size_t col = left; col <= right; col++) {
         if (++work > limits.maximum_elements) {
           status =
@@ -214,6 +238,7 @@ rmr_status rmr_grain_mask(const rmr_grain_point* points, size_t count,
 
         size_t at = row * w + col;
         double cx = box.x + (double)col + .5 - ax;
+
         if (grain == RMR_GRAIN_STREAK) {
           if (map[at]) continue;
 
@@ -221,21 +246,27 @@ rmr_status rmr_grain_mask(const rmr_grain_point* points, size_t count,
           double tau = length > 0 ? rmr_clamp(along / length, 0, 1) : 0;
           double qx = cx - dx * tau * length, qy = cy - dy * tau * length;
           double half = a.width / 2 + (b.width / 2 - a.width / 2) * tau;
+
           if (qx * qx + qy * qy > half * half) continue;
 
           double speed =
               (double)a.speed + ((double)b.speed - (double)a.speed) * tau;
+
           if (!isfinite(speed)) speed = 0;
+
           double threshold = (.55 + .45 * smooth(0, .5, p0 + (p1 - p0) * tau)) *
                              (1 - .15 * smooth(24, 160, speed));
+
           if (threshold >= 1 ||
               hair(run + along, dx * cy - dy * cx) < threshold)
             map[at] = 1;
+
         } else {
           double squared = ex * ex + ey * ey;
           double tau =
               squared > 0 ? rmr_clamp((cx * ex + cy * ey) / squared, 0, 1) : 0;
           double qx = cx - ex * tau, qy = cy - ey * tau;
+
           if (qx * qx + qy * qy <= radius * radius) map[at] = (uint8_t)byte;
         }
       }
@@ -245,13 +276,17 @@ rmr_status rmr_grain_mask(const rmr_grain_point* points, size_t count,
   }
 
   for (size_t row = 0; row < h; row++)
+
     for (size_t col = 0; col < w; col++) {
       unsigned byte = map[row * w + col];
       bool ink = byte && (grain == RMR_GRAIN_STREAK ||
                           sample(grain, (int64_t)box.x + (int64_t)col,
                                  (int64_t)box.y + (int64_t)row, byte, mean));
+
       if (ink)
+
         for (size_t dy = 0; dy < 2; dy++)
+
           for (size_t dx = 0; dx < 2; dx++) {
             size_t pixel = col * 2 + dx;
             m.bytes[(row * 2 + dy) * m.stride + pixel / 8] &=
@@ -262,6 +297,8 @@ rmr_status rmr_grain_mask(const rmr_grain_point* points, size_t count,
   *out = m;
 done:
   free(map);
+
   if (status != RMR_OK) free(m.bytes);
+
   return status;
 }

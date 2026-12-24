@@ -8,21 +8,25 @@
 
 #include "rmr_internal.h"
 
+/* A growable SVG output buffer. */
 typedef struct {
-  rmr_buffer data;
-  size_t capacity, maximum;
-  rmr_status status;
+  rmr_buffer data;          /* The SVG bytes written so far. */
+  size_t capacity, maximum; /* Allocated size and the largest size allowed. */
+  rmr_status status;        /* The first error a write hit. */
 } sink;
 
+/* The SVG writer: its output buffer and number precision. */
 typedef struct {
-  sink* out;
+  sink* out; /* Where the SVG text goes. */
+  /* The provider for text outlines and raster parts. */
   const rmr_svg_provider* provider;
-  rmr_rect viewport;
-  rmr_sheet sheet;
-  rmr_limits limits;
-  double pixels_per_unit;
+  rmr_rect viewport;      /* The viewport of the plan being written. */
+  rmr_sheet sheet;        /* The sheet the plan is written on. */
+  rmr_limits limits;      /* The limits the writer runs under. */
+  double pixels_per_unit; /* Pixels per page unit for raster parts. */
+  /* Id of the transparency group being written, 0 outside one. */
   uint64_t group;
-  size_t ids;
+  size_t ids; /* Counter that makes the ids of definitions unique. */
 } writer;
 
 /* Appends size bytes, growing geometrically up to the sink maximum. A failed
@@ -36,17 +40,22 @@ static void put(sink* s, const void* bytes, size_t size) {
   }
 
   size_t need = s->data.size + size;
+
   if (need > s->capacity) {
     size_t capacity = s->capacity ? s->capacity : 4096;
+
     while (capacity < need)
       capacity = capacity > SIZE_MAX / 2 ? need : capacity * 2;
+
     if (capacity > s->maximum) capacity = s->maximum;
 
     uint8_t* grown = rmr_realloc(s->data.bytes, capacity);
+
     if (!grown) {
       s->status = RMR_ERR_OUT_OF_MEMORY;
       return;
     }
+
     s->data.bytes = grown;
     s->capacity = capacity;
   }
@@ -65,8 +74,10 @@ static void text(sink* s, const char* string) {
 static void number(sink* s, double value, int places) {
   static const double scales[] = {1, 10, 100, 1000, 1e4, 1e5, 1e6};
   double scaled = round(value * scales[places]);
+
   if (!isfinite(scaled) || fabs(scaled) > 9e15) {
     if (s->status == RMR_OK) s->status = RMR_ERR_LIMIT;
+
     return;
   }
 
@@ -75,12 +86,16 @@ static void number(sink* s, double value, int places) {
   uint64_t magnitude = (uint64_t)fabs(scaled);
   int written = 0;
   bool fraction = false;
+
   for (; written < places; written++, magnitude /= 10) {
     unsigned digit = (unsigned)(magnitude % 10);
+
     if (!fraction && !digit) continue;
+
     fraction = true;
     digits[--at] = (char)('0' + digit);
   }
+
   if (fraction) digits[--at] = '.';
 
   do {
@@ -89,6 +104,7 @@ static void number(sink* s, double value, int places) {
   } while (magnitude);
 
   if (scaled < 0) digits[--at] = '-';
+
   put(s, digits + at, sizeof digits - at);
 }
 
@@ -109,11 +125,13 @@ static void hex(sink* s, rmr_color c) {
   static const char digits[] = "0123456789abcdef";
   double channels[] = {c.red, c.green, c.blue};
   char out[7] = {'#'};
+
   for (size_t i = 0; i < 3; i++) {
     unsigned v = (unsigned)lrint(rmr_clamp(channels[i], 0, 1) * 255);
     out[1 + 2 * i] = digits[v >> 4];
     out[2 + 2 * i] = digits[v & 15];
   }
+
   put(s, out, sizeof out);
 }
 
@@ -121,19 +139,25 @@ static void hex(sink* s, rmr_color c) {
 static void matrix(sink* s, rmr_transform t) {
   double values[] = {t.a, t.b, t.c, t.d, t.tx, t.ty};
   text(s, " transform=\"matrix(");
+
   for (size_t i = 0; i < 6; i++) {
     if (i) text(s, " ");
+
     number(s, values[i], 6);
   }
+
   text(s, ")\"");
 }
 
 /* Appends `d` path data for view; nonzero filling is the SVG default. */
 static void path_data(sink* s, rmr_path_view view) {
   text(s, " d=\"");
+
   for (size_t i = 0; i < view.count; i++) {
     const rmr_element* v = &view.elements[i];
+
     if (i) text(s, " ");
+
     switch (v->kind) {
       case RMR_MOVE:
       case RMR_LINE:
@@ -145,12 +169,15 @@ static void path_data(sink* s, rmr_path_view view) {
       case RMR_CURVE: {
         rmr_point points[] = {v->control1, v->control2, v->end};
         text(s, "C");
+
         for (size_t k = 0; k < 3; k++) {
           if (k) text(s, " ");
+
           coordinate(s, points[k].x);
           text(s, " ");
           coordinate(s, points[k].y);
         }
+
         break;
       }
       case RMR_CLOSE:
@@ -158,6 +185,7 @@ static void path_data(sink* s, rmr_path_view view) {
         break;
     }
   }
+
   text(s, "\"");
 }
 
@@ -170,6 +198,7 @@ static void base64(sink* s, const uint8_t* bytes, size_t size) {
 
   for (size_t i = 0; i < size; i += 3) {
     uint32_t v = (uint32_t)bytes[i] << 16;
+
     if (i + 1 < size) v |= (uint32_t)bytes[i + 1] << 8;
     if (i + 2 < size) v |= bytes[i + 2];
 
@@ -177,6 +206,7 @@ static void base64(sink* s, const uint8_t* bytes, size_t size) {
     block[used++] = alphabet[(v >> 12) & 63];
     block[used++] = i + 1 < size ? alphabet[(v >> 6) & 63] : '=';
     block[used++] = i + 2 < size ? alphabet[v & 63] : '=';
+
     if (used == sizeof block) {
       put(s, block, used);
       used = 0;
@@ -191,6 +221,7 @@ static void base64(sink* s, const uint8_t* bytes, size_t size) {
 static void escaped(sink* s, const char* utf8, size_t size) {
   for (size_t i = 0; i < size; i++) {
     unsigned char c = (unsigned char)utf8[i];
+
     if (c == '&')
       text(s, "&amp;");
     else if (c == '<')
@@ -206,6 +237,7 @@ static void escaped(sink* s, const char* utf8, size_t size) {
       text(s, "\xef\xbf\xbd");
       i += 2;
     } else
+
       put(s, &c, 1);
   }
 }
@@ -224,7 +256,9 @@ static uint8_t* chunk(uint8_t* at, const char type[4], const uint8_t* data,
                       size_t size) {
   at = big_endian(at, (uint32_t)size);
   memcpy(at, type, 4);
+
   if (size) memcpy(at + 4, data, size);
+
   uLong crc = crc32(0, at, (uInt)(size + 4));
   return big_endian(at + 4 + size, (uint32_t)crc);
 }
@@ -239,9 +273,11 @@ static rmr_status png(const uint8_t* scanlines, size_t size, size_t width,
 
   uLong bound = compressBound((uLong)size);
   uint8_t* packed = rmr_alloc(bound);
+
   if (!packed) return RMR_ERR_OUT_OF_MEMORY;
 
   uLongf packed_size = bound;
+
   if (compress2(packed, &packed_size, scanlines, (uLong)size, 6) != Z_OK) {
     free(packed);
     return RMR_ERR_OUT_OF_MEMORY;
@@ -249,6 +285,7 @@ static rmr_status png(const uint8_t* scanlines, size_t size, size_t width,
 
   size_t total = 8 + 25 + 12 + packed_size + 12;
   uint8_t* bytes = rmr_alloc(total);
+
   if (!bytes) {
     free(packed);
     return RMR_ERR_OUT_OF_MEMORY;
@@ -277,6 +314,7 @@ static rmr_status data_uri(sink* s, const uint8_t* bytes, size_t size) {
                      : size >= 2 && bytes[0] == 0xff && bytes[1] == 0xd8
                          ? "jpeg"
                          : nullptr;
+
   if (!type) return RMR_ERR_BACKEND;
 
   text(s, " xlink:href=\"data:image/");
@@ -299,16 +337,19 @@ static void blend(sink* s, rmr_blend mode, bool isolate) {
   if (mode == RMR_BLEND_NORMAL && !isolate) return;
 
   text(s, " style=\"");
+
   if (isolate) text(s, "isolation:isolate");
   if (isolate && mode != RMR_BLEND_NORMAL) text(s, ";");
   if (mode == RMR_BLEND_DARKEN) text(s, "mix-blend-mode:darken");
   if (mode == RMR_BLEND_MULTIPLY) text(s, "mix-blend-mode:multiply");
+
   text(s, "\"");
 }
 
 /* Appends ` name="alpha"` unless alpha is opaque. */
 static void opacity(sink* s, const char* name, double alpha) {
   if (alpha >= 1) return;
+
   text(s, " ");
   text(s, name);
   text(s, "=\"");
@@ -341,6 +382,7 @@ static void stroke(writer* w, const rmr_draw* d, rmr_color color) {
   text(s, "\" stroke-linejoin=\"");
   text(s, joins[d->join]);
   text(s, "\"");
+
   if (d->join == RMR_JOIN_MITER) {
     text(s, " stroke-miterlimit=\"");
     number(s, d->miter_limit != 0 ? d->miter_limit : 10, 4);
@@ -383,11 +425,13 @@ static void erasers_open(writer* w, const rmr_draw* d) {
   attribute(s, "width", r.width);
   attribute(s, "height", r.height);
   text(s, " fill=\"#fff\"/>");
+
   for (size_t i = 0; i < d->eraser_count; i++) {
     text(s, "<path");
     path_data(s, d->erasers[i]);
     text(s, " fill=\"#000\"/>");
   }
+
   text(s, "</mask>\n<g mask=\"url(#");
   identifier(s, id);
   text(s, ")\"");
@@ -399,15 +443,18 @@ static void erasers_open(writer* w, const rmr_draw* d) {
  * pixels (zero bits) become white. Returns its id through id. */
 static rmr_status grain(writer* w, const rmr_mask_view* m, size_t* id) {
   size_t row = (m->width + 7) / 8;
+
   if (row + 1 > SIZE_MAX / m->height) return RMR_ERR_LIMIT;
 
   size_t size = (row + 1) * m->height;
   uint8_t* lines = rmr_alloc(size);
+
   if (!lines) return RMR_ERR_OUT_OF_MEMORY;
 
   for (size_t y = 0; y < m->height; y++) {
     uint8_t* line = lines + y * (row + 1);
     line[0] = 0;
+
     for (size_t x = 0; x < row; x++)
       line[1 + x] = (uint8_t)~m->bytes[y * m->stride + x];
   }
@@ -415,6 +462,7 @@ static rmr_status grain(writer* w, const rmr_mask_view* m, size_t* id) {
   rmr_buffer encoded = {0};
   rmr_status s = png(lines, size, m->width, m->height, 1, 0, &encoded);
   free(lines);
+
   if (s != RMR_OK) return s;
 
   sink* o = w->out;
@@ -472,17 +520,21 @@ static rmr_status raster_png(const rmr_bitmap* b, rmr_buffer* out) {
 
   size_t row = b->width * 4 + 1, size = row * b->height;
   uint8_t* lines = rmr_alloc(size);
+
   if (!lines) return RMR_ERR_OUT_OF_MEMORY;
 
   for (size_t y = 0; y < b->height; y++) {
     uint8_t* line = lines + y * row;
     const uint8_t* source = b->pixels + y * b->stride;
     line[0] = 0;
+
     for (size_t x = 0; x < b->width * 4; x += 4) {
       unsigned alpha = source[x + 3];
+
       for (size_t c = 0; c < 3; c++)
         line[1 + x + c] =
             alpha ? (uint8_t)((source[x + c] * 255u + alpha / 2) / alpha) : 0;
+
       line[1 + x + 3] = (uint8_t)alpha;
     }
   }
@@ -504,8 +556,11 @@ static rmr_status pdf(writer* w, const rmr_draw* d) {
 
   for (size_t i = 0; i < d->path.count; i++) {
     const rmr_element* v = &d->path.elements[i];
+
     if (v->kind == RMR_CLOSE) continue;
+
     rmr_point points[] = {v->end, v->control1, v->control2};
+
     for (size_t p = 0; p < (v->kind == RMR_CURVE ? 3u : 1u); p++) {
       left = fmin(left, points[p].x);
       right = fmax(right, points[p].x);
@@ -518,6 +573,7 @@ static rmr_status pdf(writer* w, const rmr_draw* d) {
   right = fmin(right, area.x + area.width);
   upper = fmax(upper, area.y);
   lower = fmin(lower, area.y + area.height);
+
   if (!(left < right && upper < lower)) return RMR_OK;
 
   /* Snap outward to whole pixels, ignoring rounding noise at the edges. */
@@ -526,6 +582,7 @@ static rmr_status pdf(writer* w, const rmr_draw* d) {
   double y0 = floor(k * (t.a * upper + top) + 1e-6),
          y1 = ceil(k * (t.a * lower + top) - 1e-6);
   double width = x1 - x0, height = y1 - y0;
+
   if (width < 1 || height < 1) return RMR_OK;
   if (width > w->limits.maximum_bitmap_side ||
       height > w->limits.maximum_bitmap_side)
@@ -547,10 +604,13 @@ static rmr_status pdf(writer* w, const rmr_draw* d) {
   rmr_status s =
       rmr_plan_create(&single, 1, w->viewport, &w->limits, &plan, nullptr);
   rmr_bitmap bitmap = {0};
+
   if (s == RMR_OK)
     s = w->provider->raster(w->provider->context, plan, &raster, &w->limits,
                             &bitmap);
+
   rmr_plan_free(plan);
+
   if (s == RMR_OK &&
       (!bitmap.pixels || bitmap.width != (size_t)width ||
        bitmap.height != (size_t)height || bitmap.stride < bitmap.width * 4))
@@ -561,8 +621,11 @@ static rmr_status pdf(writer* w, const rmr_draw* d) {
     s = RMR_ERR_LIMIT;
 
   rmr_buffer encoded = {0};
+
   if (s == RMR_OK) s = raster_png(&bitmap, &encoded);
+
   free(bitmap.pixels);
+
   if (s != RMR_OK) return s;
 
   sink* o = w->out;
@@ -590,9 +653,11 @@ static rmr_status glyphs(writer* w, const rmr_draw* d) {
   rmr_path outline = {0};
   rmr_status s =
       w->provider->text(w->provider->context, &d->text, &w->limits, &outline);
+
   if (s != RMR_OK) return s;
 
   rmr_path_view view = {outline.elements, outline.count};
+
   if (view.count > w->limits.maximum_elements ||
       rmr_validate_path(view, w->limits, 0, nullptr) != RMR_OK) {
     rmr_path_free(&outline);
@@ -617,6 +682,7 @@ static rmr_status glyphs(writer* w, const rmr_draw* d) {
 /* Closes the open transparency group, if any. */
 static void group_end(writer* w) {
   if (!w->group) return;
+
   text(w->out, "</g>\n");
   w->group = 0;
 }
@@ -636,6 +702,7 @@ static rmr_status draw(void* context, const rmr_draw* d) {
 
   if (w->group != d->group) {
     group_end(w);
+
     if (d->group) {
       text(s, "<g");
       opacity(s, "opacity", d->group_alpha);
@@ -646,6 +713,7 @@ static rmr_status draw(void* context, const rmr_draw* d) {
   }
 
   rmr_status status = RMR_OK;
+
   if (d->mode == RMR_IMAGE)
     status = image(w, d);
   else if (d->mode == RMR_PDF)
@@ -654,8 +722,10 @@ static rmr_status draw(void* context, const rmr_draw* d) {
     status = glyphs(w, d);
   else {
     size_t mask = 0;
+
     if (d->mask.bytes) {
       status = grain(w, &d->mask, &mask);
+
       if (status != RMR_OK) return status;
     }
 
@@ -663,19 +733,24 @@ static rmr_status draw(void* context, const rmr_draw* d) {
 
     text(s, "<path");
     path_data(s, d->path);
+
     if (d->mode == RMR_STROKE) {
       text(s, " fill=\"none\"");
       stroke(w, d, d->color);
     } else {
       fill(s, d->color);
+
       if (d->mode == RMR_FILL_STROKE) stroke(w, d, d->stroke_color);
     }
+
     if (mask) {
       text(s, " mask=\"url(#");
       identifier(s, mask);
       text(s, ")\"");
     }
+
     if (!d->eraser_count) blend(s, d->blend, false);
+
     text(s, "/>\n");
 
     if (d->eraser_count) text(s, "</g>\n");
@@ -700,6 +775,7 @@ static bool sheet_valid(const rmr_sheet* s) {
   if (!s || !isfinite(s->width) || !isfinite(s->height) || s->width <= 0 ||
       s->height <= 0 || s->width > 10000000 || s->height > 10000000)
     return false;
+
   rmr_transform t = s->transform;
   return isfinite(t.a) && t.a > 0 && t.a <= 1e6 && t.b == 0 && t.c == 0 &&
          t.d == -t.a && isfinite(t.tx) && isfinite(t.ty) &&
@@ -727,6 +803,7 @@ static rmr_status page(const rmr_plan* plan, const rmr_sheet* sheet,
   text(s, "\">\n<g");
   matrix(s, (rmr_transform){t.a, 0, 0, t.a, t.tx, sheet->height - t.ty});
   text(s, ">\n");
+
   if (s->status != RMR_OK)
     return rmr_fail(e, s->status, 0, "SVG output limit or allocation failure");
 
@@ -737,11 +814,14 @@ static rmr_status page(const rmr_plan* plan, const rmr_sheet* sheet,
               .limits = *limits,
               .pixels_per_unit = dpi / 72};
   uint64_t capabilities = (UINT64_C(1) << 12) - 1;
+
   if (!provider || !provider->text) capabilities &= ~RMR_CAP_TEXT;
   if (!provider || !provider->raster) capabilities &= ~RMR_CAP_PDF;
+
   rmr_backend b = {RMR_BACKEND_ABI, sizeof b, capabilities, &w,
                    begin,           draw,     end,          abort_draw};
   rmr_status status = rmr_plan_execute(plan, &b, cancel, context, e);
+
   if (status != RMR_OK) return status;
 
   text(s, "</g>\n</svg>\n");
@@ -751,19 +831,24 @@ static rmr_status page(const rmr_plan* plan, const rmr_sheet* sheet,
                         "SVG output limit or allocation failure");
 }
 
+/* Frees SVG pages. */
 void rmr_svg_pages_free(rmr_svg_pages* pages) {
   if (!pages) return;
+
   for (size_t i = 0; i < pages->count; i++) rmr_buffer_free(&pages->pages[i]);
+
   free(pages->pages);
   *pages = (rmr_svg_pages){0};
 }
 
+/* Renders plans to SVG on sheets. */
 rmr_status rmr_svg_sheets(const rmr_plan* const* plans, const rmr_sheet* sheets,
                           size_t count, const rmr_svg_provider* provider,
                           double raster_dpi, const rmr_limits* given,
                           rmr_cancel_fn cancel, void* context,
                           rmr_svg_pages* out, rmr_error* e) {
   rmr_limits l = given ? *given : rmr_limits_default();
+
   if (!plans || !sheets || !count || !out || !isfinite(raster_dpi) ||
       raster_dpi < 0 || raster_dpi > 10000 ||
       (provider && (provider->abi_version != RMR_SVG_PROVIDER_ABI ||
@@ -774,6 +859,7 @@ rmr_status rmr_svg_sheets(const rmr_plan* const* plans, const rmr_sheet* sheets,
     return rmr_fail(e, RMR_ERR_LIMIT, 0, "SVG page count limit");
 
   for (size_t i = 0; i < count; i++)
+
     if (!plans[i] || !sheet_valid(&sheets[i]))
       return rmr_fail(e, RMR_ERR_INVALID_ARGUMENT, i, "invalid SVG page");
 
@@ -781,23 +867,28 @@ rmr_status rmr_svg_sheets(const rmr_plan* const* plans, const rmr_sheet* sheets,
     return rmr_fail(e, RMR_ERR_CANCELLED, 0, nullptr);
 
   rmr_buffer* pages = rmr_calloc(count, sizeof *pages);
+
   if (!pages) return rmr_fail(e, RMR_ERR_OUT_OF_MEMORY, 0, nullptr);
 
   double dpi = raster_dpi > 0 ? raster_dpi : 150;
   size_t used = 0;
   rmr_status status = RMR_OK;
+
   for (size_t i = 0; i < count && status == RMR_OK; i++) {
     sink s = {.maximum = l.maximum_pdf_bytes - used};
     status =
         page(plans[i], &sheets[i], provider, dpi, &l, cancel, context, &s, e);
+
     if (status == RMR_OK) {
       pages[i] = s.data;
       used += s.data.size;
     } else
+
       free(s.data.bytes);
   }
 
   rmr_svg_pages result = {pages, count};
+
   if (status != RMR_OK) {
     rmr_svg_pages_free(&result);
     return status;

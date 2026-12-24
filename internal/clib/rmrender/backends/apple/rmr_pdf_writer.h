@@ -18,6 +18,7 @@
 #include <rmrender/output.h>
 #include <rmrender/pdf.h>
 
+/* The PDF writer type. */
 typedef struct rmr_apple_writer rmr_apple_writer;
 
 /* A writer for one export. decimals (0, or 1 to 6) rounds path coordinates
@@ -26,6 +27,7 @@ typedef struct rmr_apple_writer rmr_apple_writer;
  * own. */
 rmr_status rmr_apple_writer_create(const rmr_limits* limits, unsigned decimals,
                                    bool merged, rmr_apple_writer** out);
+/* Frees a PDF writer. */
 void rmr_apple_writer_free(rmr_apple_writer* w);
 
 /* Merged documents: writes the document to output as it is produced instead

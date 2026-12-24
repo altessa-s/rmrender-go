@@ -17,8 +17,10 @@
 #ifdef RMLINES_TESTING
 static _Thread_local size_t rm_test_glyph_check_count = 0;
 
+/* Reset the glyph check count. */
 void rm_test_reset_glyph_checks(void) { rm_test_glyph_check_count = 0; }
 
+/* Return the number of glyph checks since the reset. */
 size_t rm_test_glyph_checks(void) { return rm_test_glyph_check_count; }
 #endif
 
@@ -31,15 +33,26 @@ size_t rm_test_glyph_checks(void) { return rm_test_glyph_check_count; }
  * runs split from them, each naming its row in `source`, and `order` is their
  * reading order. */
 typedef struct text_rows {
+  /* Readers over the root, the lists, the items container and the rows. */
   rm_reader root, lists, items, rows;
+  /* Whether each container was found, and whether row decoding stopped early.
+   */
   bool has_lists, has_items, has_rows, stopped_early;
+  /* Offsets where each container and the undecoded row suffix begin. */
   size_t lists_start, items_start, rows_start, rows_suffix_start;
+  /* Declared and decoded row counts, and the rows left in the suffix. */
   size_t declared_count, decoded_count, surplus;
+  /* Arena that owns the decoded rows. */
   rm_arena* arena;
+  /* The raw reader of each decoded row. */
   rm_reader* raw;
+  /* Whether each decoded row has a value suffix. */
   bool* has_value_suffix;
+  /* The text runs split from the rows. */
   text_item* records;
+  /* The runs' indices in reading order. */
   uint32_t* order;
+  /* Number of entries in `records` and `order`. */
   size_t count;
 } text_rows;
 
@@ -61,10 +74,12 @@ static rm_status row_value(rm_reader row, text_item* item, rm_arena* arena,
   RM_TRY(rm_expect_tag(&row, 5, RM_TAG_BYTE4));
   RM_TRY(rm_read_u32(&row, &item->deleted));
   item->text = (rm_str){.bytes = "", .length = 0};
+
   if (item->deleted != 0) {
     *out_has_value_suffix = rm_reader_remaining(&row) > 0;
     return RM_OK;
   }
+
   return rmi_decode_text_row_tag6(arena, &row, item, out_has_value_suffix);
 }
 
@@ -76,16 +91,138 @@ static bool suffix_contains_bounded_rows(rm_reader list, size_t list_end) {
     rm_reader row = {0};
     rmi_row_envelope_status env =
         rmi_next_text_row_envelope(&list, list_end, &row_start, &row);
+
     if (env == RM_ROW_EOF || env == RM_ROW_SHORT_PREFIX) break;
     if (env == RM_ROW_OK) return true;
+
     list.offset = row_start;
     uint32_t tag;
     uint8_t type;
+
     if (rm_read_tag(&list, &tag, &type) != RM_OK) break;
     if (tag == 0 && type == RM_TAG_LENGTH4) break;
     if (rmi_skip_tagged_value(&list, type, nullptr) != RM_OK) break;
   }
+
   return false;
+}
+
+/* Find the lists (tag 2) among the root's fields, which `root` reads from
+ * just past the root's ID. Four-byte fields are stepped over; anything else
+ * ends the walk where the reader stops. A lists field whose length runs past
+ * the root is RM_ERR_MALFORMED_PAGE; no lists at all is not an error, and
+ * `lists_start` is then where a new lists field would go. */
+static rm_status find_lists_start(text_rows* t, rm_reader root) {
+  t->lists_start = root.offset;
+
+  while (root.offset < root.size) {
+    size_t saved = root.offset;
+    uint32_t tag;
+    uint8_t type;
+
+    if (rm_read_tag(&root, &tag, &type) != RM_OK) {
+      root.offset = saved;
+      break;
+    }
+
+    if (type == RM_TAG_BYTE4) {
+      const uint8_t* ignored;
+
+      if (rm_read_bytes(&root, 4, &ignored) != RM_OK) {
+        root.offset = saved;
+        break;
+      }
+
+      continue;
+    }
+
+    if (type != RM_TAG_LENGTH4) {
+      root.offset = saved;
+      break;
+    }
+
+    uint32_t len;
+    size_t sub_end;
+
+    if (rm_read_u32(&root, &len) != RM_OK ||
+        !rm_fits_within(&root, len, root.size, &sub_end)) {
+      if (tag == 2) return RM_ERR_MALFORMED_PAGE;
+
+      root.offset = saved;
+      break;
+    }
+
+    if (tag == 2) {
+      t->has_lists = true;
+      t->lists_start = saved;
+      t->lists = root;
+      t->lists.size = sub_end;
+    }
+
+    root.offset = sub_end;
+  }
+
+  if (!t->has_lists) t->lists_start = root.offset;
+
+  return RM_OK;
+}
+
+/* What the row loop of `load_rows` gathers, one entry per decoded row in
+ * each list. */
+typedef struct row_lists {
+  /* Each row's original bytes, as a reader over the row list (`rm_reader`). */
+  rm_vec raw;
+  /* Each row decoded (`text_item`). */
+  rm_vec records;
+  /* Whether each row carries bytes past its known value (`uint8_t`). */
+  rm_vec suffixes;
+} row_lists;
+
+/* Read the next row of `rows` into `lists`. `*out_done` is set, with RM_OK,
+ * when the list ends — at its end, or at an extension, which marks the rows
+ * as stopped early. A truncated envelope or a row that will not decode is
+ * RM_ERR_MALFORMED_PAGE. */
+static rm_status read_row(text_rows* t, rm_reader* rows, row_lists* lists,
+                          bool* out_done) {
+  size_t row_start = rows->offset;
+  rm_reader raw_row = {0};
+  rmi_row_envelope_status env =
+      rmi_next_text_row_envelope(rows, rows->size, &row_start, &raw_row);
+  *out_done = true;
+
+  if (env == RM_ROW_EOF) {
+    t->rows_suffix_start = rows->size;
+    return RM_OK;
+  }
+
+  if (env == RM_ROW_SHORT_PREFIX) return RM_ERR_MALFORMED_PAGE;
+
+  if (env == RM_ROW_STOP) {
+    rows->offset = row_start;
+    t->rows_suffix_start = row_start;
+    t->stopped_early = true;
+    return RM_OK;
+  }
+
+  text_item item;
+  bool has_suf = false;
+  rm_status status = row_value(raw_row, &item, t->arena, &has_suf);
+
+  if (status != RM_OK)
+    return status == RM_ERR_OUT_OF_MEMORY ? status : RM_ERR_MALFORMED_PAGE;
+
+  uint8_t suf_u8 = has_suf ? 1u : 0u;
+  rm_reader raw_wire = {
+      .data = rows->data, .offset = row_start, .size = rows->offset};
+
+  if (!rm_vec_push(&lists->raw, &raw_wire) ||
+      !rm_vec_push(&lists->records, &item) ||
+      !rm_vec_push(&lists->suffixes, &suf_u8))
+    return RM_ERR_OUT_OF_MEMORY;
+
+  t->decoded_count += 1u;
+  *out_done = false;
+  return RM_OK;
 }
 
 /* Keep each raw row alongside its decoded text. An edit outside that row can
@@ -97,122 +234,59 @@ static bool suffix_contains_bounded_rows(rm_reader list, size_t list_end) {
 static rm_status load_rows(text_rows* t, rm_reader root) {
   t->root = root;
   RM_TRY(rm_skip_crdt(&root, 1));
-  /* Find the lists (tag 2) among the root's fields. Four-byte fields are
-   * stepped over; anything else ends the walk where the reader stops. */
-  t->lists_start = root.offset;
-  while (root.offset < root.size) {
-    size_t saved = root.offset;
-    uint32_t tag;
-    uint8_t type;
-    if (rm_read_tag(&root, &tag, &type) != RM_OK) {
-      root.offset = saved;
-      break;
-    }
-    if (type == RM_TAG_BYTE4) {
-      const uint8_t* ignored;
-      if (rm_read_bytes(&root, 4, &ignored) != RM_OK) {
-        root.offset = saved;
-        break;
-      }
-      continue;
-    }
-    if (type != RM_TAG_LENGTH4) {
-      root.offset = saved;
-      break;
-    }
+  RM_TRY(find_lists_start(t, root));
 
-    uint32_t len;
-    size_t sub_end;
-    if (rm_read_u32(&root, &len) != RM_OK ||
-        !rm_fits_within(&root, len, root.size, &sub_end)) {
-      if (tag == 2) return RM_ERR_MALFORMED_PAGE;
-      root.offset = saved;
-      break;
-    }
-    if (tag == 2) {
-      t->has_lists = true;
-      t->lists_start = saved;
-      t->lists = root;
-      t->lists.size = sub_end;
-    }
-    root.offset = sub_end;
-  }
-  if (!t->has_lists) {
-    t->lists_start = root.offset;
-    return RM_OK;
-  }
+  if (!t->has_lists) return RM_OK;
 
   rm_reader lists = t->lists;
   t->items_start = lists.offset;
+
   if (!rm_match_tag(&lists, 1, RM_TAG_LENGTH4)) return RM_OK;
   if (rm_read_subblock(&lists, &t->items) != RM_OK)
     return RM_ERR_MALFORMED_PAGE;
+
   t->has_items = true;
 
   rm_reader items = t->items;
   t->rows_start = items.offset;
+
   if (!rm_match_tag(&items, 1, RM_TAG_LENGTH4)) return RM_OK;
   if (rm_read_subblock(&items, &t->rows) != RM_OK) return RM_ERR_MALFORMED_PAGE;
+
   t->has_rows = true;
 
   rm_reader rows = t->rows;
+
   if (rm_read_count(&rows, &t->declared_count) != RM_OK)
     return RM_ERR_MALFORMED_PAGE;
 
-  rm_vec raw_vec, rec_vec, suf_vec;
-  rm_vec_init(&raw_vec, sizeof(rm_reader));
-  rm_vec_init(&rec_vec, sizeof(text_item));
-  rm_vec_init(&suf_vec, sizeof(uint8_t));
+  row_lists read;
+  rm_vec_init(&read.raw, sizeof(rm_reader));
+  rm_vec_init(&read.records, sizeof(text_item));
+  rm_vec_init(&read.suffixes, sizeof(uint8_t));
   t->arena = rm_arena_create();
+
   if (!t->arena) return RM_ERR_OUT_OF_MEMORY;
 
   rm_status status = RM_OK;
-  for (size_t i = 0; i < t->declared_count; ++i) {
-    size_t row_start = rows.offset;
-    rm_reader raw_row = {0};
-    rmi_row_envelope_status env =
-        rmi_next_text_row_envelope(&rows, rows.size, &row_start, &raw_row);
-    if (env == RM_ROW_EOF) {
-      t->rows_suffix_start = rows.size;
-      break;
-    }
-    if (env == RM_ROW_SHORT_PREFIX) {
-      status = RM_ERR_MALFORMED_PAGE;
-      goto done_vecs;
-    }
+  bool done = false;
 
-    if (env == RM_ROW_STOP) {
-      rows.offset = row_start;
-      t->rows_suffix_start = row_start;
-      t->stopped_early = true;
-      break;
-    }
-    text_item item;
-    bool has_suf = false;
-    status = row_value(raw_row, &item, t->arena, &has_suf);
-    if (status != RM_OK) {
-      if (status != RM_ERR_OUT_OF_MEMORY) status = RM_ERR_MALFORMED_PAGE;
-      goto done_vecs;
-    }
+  for (size_t i = 0; i < t->declared_count && !done; ++i) {
+    status = read_row(t, &rows, &read, &done);
 
-    uint8_t suf_u8 = has_suf ? 1u : 0u;
-    rm_reader raw_wire = {
-        .data = rows.data, .offset = row_start, .size = rows.offset};
-    if (!rm_vec_push(&raw_vec, &raw_wire) || !rm_vec_push(&rec_vec, &item) ||
-        !rm_vec_push(&suf_vec, &suf_u8)) {
-      status = RM_ERR_OUT_OF_MEMORY;
-      goto done_vecs;
-    }
-    t->decoded_count += 1u;
+    if (status != RM_OK) goto done_vecs;
   }
+
   /* When readable rows follow an extension, they still count towards the
    * declared total: the rewrite keeps them, and their number, after the
    * rows it writes. */
   if (!t->stopped_early) t->rows_suffix_start = rows.offset;
+
   if (t->stopped_early && t->rows_suffix_start < rows.size &&
       suffix_contains_bounded_rows(rows, rows.size)) {
     status =
         rmi_text_row_surplus(t->declared_count, t->decoded_count, &t->surplus);
+
     if (status != RM_OK) goto done_vecs;
   }
 
@@ -220,35 +294,41 @@ static rm_status load_rows(text_rows* t, rm_reader root) {
    * itself between any two characters. */
   rm_vec parts;
   rm_vec_init(&parts, sizeof(text_item));
-  status = rm_split_text_runs_checked(rec_vec.data, rec_vec.count, &parts);
+  status =
+      rm_split_text_runs_checked(read.records.data, read.records.count, &parts);
+
   if (status != RM_OK) {
     rm_vec_free(&parts);
     goto done_vecs;
   }
 
-  t->raw = raw_vec.data;
-  raw_vec.data = nullptr;
+  t->raw = read.raw.data;
+  read.raw.data = nullptr;
   t->has_value_suffix =
-      calloc(suf_vec.count ? suf_vec.count : 1u, sizeof(bool));
+      calloc(read.suffixes.count ? read.suffixes.count : 1u, sizeof(bool));
+
   if (!t->has_value_suffix) {
     rm_vec_free(&parts);
     status = RM_ERR_OUT_OF_MEMORY;
     goto done_vecs;
   }
-  const uint8_t* sufs = suf_vec.data;
-  for (size_t i = 0; i < suf_vec.count; ++i)
+
+  const uint8_t* sufs = read.suffixes.data;
+
+  for (size_t i = 0; i < read.suffixes.count; ++i)
     t->has_value_suffix[i] = sufs[i] != 0;
 
   t->records = parts.data;
   t->count = parts.count;
-  if (!rm_text_record_order(t->records, t->count, &t->order)) {
+
+  if (!rm_text_record_order(t->records, t->count, &t->order, nullptr)) {
     status = RM_ERR_OUT_OF_MEMORY;
   }
 
 done_vecs:
-  rm_vec_free(&raw_vec);
-  rm_vec_free(&rec_vec);
-  rm_vec_free(&suf_vec);
+  rm_vec_free(&read.raw);
+  rm_vec_free(&read.records);
+  rm_vec_free(&read.suffixes);
   return status;
 }
 
@@ -263,9 +343,13 @@ static rm_crdt_id advanced(rm_crdt_id id, size_t distance) {
  * offset of the inserted newline paired with it; `removed_newlines` holds every
  * newline the edit removed. */
 typedef struct rewritten {
+  /* The encoded rows. */
   rm_buf bytes;
+  /* Number of rows written. */
   size_t count;
+  /* Offset of the paired inserted newline, by removed newline id. */
   rm_idmap style_offsets;
+  /* Ids of the newlines the edit removed. */
   rm_idmap removed_newlines;
 } rewritten;
 
@@ -280,6 +364,7 @@ static void emit_row(rewritten* out, rm_crdt_id id, rm_crdt_id left,
   rm_write_id(&out->bytes, 4, right);
   rm_write_tag(&out->bytes, 5, RM_TAG_BYTE4);
   rm_write_u32(&out->bytes, deleted);
+
   if (!deleted) {
     rm_subblock_mark value = rm_buf_begin_subblock(&out->bytes, 6);
     rm_write_varuint(&out->bytes, text.length);
@@ -287,6 +372,7 @@ static void emit_row(rewritten* out, rm_crdt_id id, rm_crdt_id left,
     rm_buf_append(&out->bytes, text.bytes, text.length);
     rm_buf_end_subblock(&out->bytes, value);
   }
+
   rm_buf_end_subblock(&out->bytes, row);
   ++out->count;
 }
@@ -297,11 +383,13 @@ static void copy_row(rewritten* out, const text_item* r, rm_reader raw,
                      bool is_ext_row, bool* emitted_raw) {
   if (is_ext_row) {
     if (emitted_raw[r->source]) return;
+
     emitted_raw[r->source] = true;
   } else if (r->fragment) {
     emit_row(out, r->id, r->left, r->right, r->deleted, r->text);
     return;
   }
+
   rm_buf_append(&out->bytes, raw.data + raw.offset, rm_reader_remaining(&raw));
   ++out->count;
 }
@@ -309,8 +397,10 @@ static void copy_row(rewritten* out, const text_item* r, rm_reader raw,
 /* The byte offset of scalar number `scalar`, or the length if past the end. */
 static size_t byte_at(rm_str s, size_t scalar) {
   size_t n = 0;
+
   while (scalar-- && n < s.length)
     n = rm_utf8_next(s.bytes, s.length, n, nullptr);
+
   return n;
 }
 
@@ -319,6 +409,7 @@ static size_t byte_at(rm_str s, size_t scalar) {
 static size_t text_row_vis_len(const text_item* r) {
   if (r->deleted || r->opaque_span) return 0;
   if (r->has_marker) return r->marker == UINT32_MAX ? 1u : 0u;
+
   return rm_utf8_scalar_count(r->text.bytes, r->text.length);
 }
 
@@ -336,6 +427,7 @@ static rm_status rewrite_rows(const text_rows* t, size_t start, size_t end,
   bool* emitted_raw = calloc(src_cap, sizeof *emitted_raw);
   size_t* src_total_vis = calloc(src_cap, sizeof *src_total_vis);
   size_t* src_del_vis = calloc(src_cap, sizeof *src_del_vis);
+
   if (!emitted_raw || !src_total_vis || !src_del_vis) {
     free(emitted_raw);
     free(src_total_vis);
@@ -352,9 +444,11 @@ static rm_status rewrite_rows(const text_rows* t, size_t start, size_t end,
    * split it. */
   size_t scan_at = 0;
   bool scan_inserted = false;
+
   for (size_t i = 0; i < t->count; ++i) {
     const text_item* r = &t->records[t->order[i]];
     size_t length = text_row_vis_len(r);
+
     if (length > SIZE_MAX - scan_at) {
       status = RM_ERR_MALFORMED_PAGE;
       goto done;
@@ -365,15 +459,19 @@ static rm_status rewrite_rows(const text_rows* t, size_t start, size_t end,
     size_t hi = end <= scan_at ? 0 : end < stop ? end - scan_at : length;
     bool insert_here = insertion.length && !scan_inserted && length &&
                        start >= scan_at && start < stop;
+
     if (insert_here) scan_inserted = true;
+
     if (!r->deleted && t->has_value_suffix[r->source]) {
       if (insert_here && (src_total_vis[r->source] > 0 || lo > 0)) {
         status = RM_ERR_UNVERIFIED;
         goto done;
       }
+
       src_total_vis[r->source] += length;
       src_del_vis[r->source] += (hi - lo);
     }
+
     scan_at = stop;
   }
 
@@ -400,12 +498,16 @@ static rm_status rewrite_rows(const text_rows* t, size_t start, size_t end,
     bool is_ext_row = t->has_value_suffix[r->source];
     size_t length = text_row_vis_len(r);
     uint64_t span = rmi_text_item_span(r);
+
     if (span == 0) span = 1;
+
     uint64_t last_id = rmi_span_last(r->id.counter, span);
+
     if (!r->deleted && span - 1 > UINT64_MAX - r->id.counter) {
       status = RM_ERR_MALFORMED_PAGE;
       goto done;
     }
+
     /* The inserted run must not overlap any ID a row already holds. */
     if (insert_count && fresh.author == r->id.author &&
         fresh.counter <= last_id &&
@@ -433,13 +535,16 @@ static rm_status rewrite_rows(const text_rows* t, size_t start, size_t end,
     } else {
       size_t b0 = byte_at(r->text, lo), b1 = byte_at(r->text, hi);
       rm_crdt_id left = lo ? advanced(r->id, lo - 1) : r->left;
+
       if (lo)
         emit_row(out, r->id, r->left, r->right, 0, (rm_str){r->text.bytes, b0});
+
       if (insert_here) {
         emit_row(out, fresh, lo ? left : previous, advanced(r->id, lo), 0,
                  insertion);
         inserted = true;
       }
+
       /* Remember the removed newlines: each keys a paragraph style. */
       if (hi > lo && !r->has_marker) {
         size_t old_scalar = lo;
@@ -447,8 +552,11 @@ static rm_status rewrite_rows(const text_rows* t, size_t start, size_t end,
         for (size_t b = b0; b < b1; old_scalar++) {
           uint32_t ch;
           b = rm_utf8_next(r->text.bytes, r->text.length, b, &ch);
+
           if (ch != '\n') continue;
+
           rm_crdt_id nl_id = advanced(r->id, old_scalar);
+
           if (!rm_crdt_equal(nl_id, RM_CRDT_NONE) &&
               !rm_idmap_set(&out->removed_newlines, nl_id, 1)) {
             status = RM_ERR_OUT_OF_MEMORY;
@@ -461,11 +569,13 @@ static rm_status rewrite_rows(const text_rows* t, size_t start, size_t end,
             replacement_byte = rm_utf8_next(insertion.bytes, insertion.length,
                                             replacement_byte, &next);
             size_t offset = replacement_scalar++;
+
             if (next == '\n') {
               if (!rm_idmap_set(&out->style_offsets, nl_id, offset)) {
                 status = RM_ERR_OUT_OF_MEMORY;
                 goto done;
               }
+
               break;
             }
           }
@@ -479,13 +589,16 @@ static rm_status rewrite_rows(const text_rows* t, size_t start, size_t end,
             goto done;
           }
         }
+
         if (hi - lo > UINT32_MAX) {
           status = RM_ERR_TOO_MANY_TO_NUMBER;
           goto done;
         }
+
         emit_row(out, advanced(r->id, lo), left, r->right, (uint32_t)(hi - lo),
                  (rm_str){0});
       }
+
       if (hi < length) {
         if (!hi) {
           copy_row(out, r, raw, is_ext_row, emitted_raw);
@@ -497,19 +610,24 @@ static rm_status rewrite_rows(const text_rows* t, size_t start, size_t end,
     }
 
     if (length) previous = advanced(r->id, (size_t)(span - 1u));
+
     at = stop;
   }
+
   if (end > at) {
     status = RM_ERR_INVALID_ARGUMENT;
     goto done;
   }
+
   /* An insertion at the end of the text follows the last visible ID. */
   if (insertion.length && !inserted)
     emit_row(out, fresh, previous, RM_CRDT_NONE, 0, insertion);
+
   if (out->count > (size_t)PTRDIFF_MAX - t->surplus) {
     status = RM_ERR_TOO_MANY_TO_NUMBER;
     goto done;
   }
+
   status = rmi_buf_status(&out->bytes);
 
 done:
@@ -535,38 +653,51 @@ static rm_status remap_styles(rm_reader lists, rm_crdt_id fresh,
     size_t start = lists.offset;
     uint32_t tag;
     uint8_t type;
+
     if (rm_read_tag(&lists, &tag, &type) != RM_OK) {
       rm_buf_append(result, lists.data + start, lists.size - start);
       return rmi_buf_status(result);
     }
+
     if (tag == 2 && type == RM_TAG_LENGTH4) {
       lists.offset = start;
       break;
     }
+
     if (rmi_skip_tagged_value(&lists, type, nullptr) != RM_OK) {
       rm_buf_append(result, lists.data + start, lists.size - start);
       return rmi_buf_status(result);
     }
+
     rm_buf_append(result, lists.data + start, lists.offset - start);
     RM_TRY(rmi_buf_status(result));
   }
+
   if (rm_reader_remaining(&lists) == 0) return RM_OK;
 
   size_t styles_header = lists.offset;
+
   if (rm_expect_tag(&lists, 2, RM_TAG_LENGTH4) != RM_OK)
     return RM_ERR_MALFORMED_PAGE;
+
   rm_reader styles, rows;
+
   if (rm_read_subblock(&lists, &styles) != RM_OK) return RM_ERR_MALFORMED_PAGE;
+
   rm_reader content = styles;
   size_t rows_header = content.offset;
+
   if (!rm_match_tag(&content, 1, RM_TAG_LENGTH4)) {
     rm_buf_append(result, lists.data + styles_header,
                   lists.size - styles_header);
     return rmi_buf_status(result);
   }
+
   if (rm_read_subblock(&content, &rows) != RM_OK) return RM_ERR_MALFORMED_PAGE;
+
   size_t count;
   rm_reader input = rows;
+
   if (rm_read_count(&input, &count) != RM_OK) return RM_ERR_MALFORMED_PAGE;
 
   rm_subblock_mark styles_mark = rm_buf_begin_subblock(result, 2);
@@ -574,23 +705,29 @@ static rm_status remap_styles(rm_reader lists, rm_crdt_id fresh,
                 rows_header - styles.offset);
   rm_subblock_mark rows_mark = rm_buf_begin_subblock(result, 1);
   rm_buf_append(result, rows.data + rows.offset, input.offset - rows.offset);
+
   for (size_t i = 0; i < count && rm_reader_remaining(&input) > 0; i++) {
     size_t entry_start = input.offset;
     rm_crdt_id key;
+
     if (rm_read_bare_crdt(&input, &key) != RM_OK) {
       input.offset = entry_start;
       break;
     }
 
     size_t after_key = input.offset;
+
     if (rm_match_tag(&input, 1, RM_TAG_ID)) {
       rm_crdt_id stamp = RM_CRDT_NONE;
+
       if (rm_read_bare_crdt(&input, &stamp) != RM_OK) {
         input.offset = entry_start;
         break;
       }
     }
+
     rm_reader value = {0};
+
     if (!rm_match_tag(&input, 2, RM_TAG_LENGTH4) ||
         rm_read_subblock(&input, &value) != RM_OK) {
       input.offset = entry_start;
@@ -600,10 +737,12 @@ static rm_status remap_styles(rm_reader lists, rm_crdt_id fresh,
     rm_paragraph_format fmt;
     bool has_fmt = false;
     rm_reader val_probe = value;
+
     if (rmi_parse_style_value(&val_probe, &fmt, &has_fmt) != RM_OK) {
       input.offset = entry_start;
       break;
     }
+
     if (!rm_crdt_equal(key, RM_CRDT_NONE) &&
         rm_idmap_contains(newline_ambiguous_ids, key) &&
         (rm_idmap_contains(offsets, key) ||
@@ -615,6 +754,7 @@ static rm_status remap_styles(rm_reader lists, rm_crdt_id fresh,
     uint64_t offset;
     bool remapped = !rm_crdt_equal(key, RM_CRDT_NONE) &&
                     rm_idmap_get(offsets, key, &offset);
+
     if (remapped) {
       out_key = advanced(fresh, (size_t)offset);
       rm_write_bare_id(result, out_key);
@@ -624,6 +764,7 @@ static rm_status remap_styles(rm_reader lists, rm_crdt_id fresh,
                     input.offset - entry_start);
     }
   }
+
   rm_buf_append(result, input.data + input.offset, rm_reader_remaining(&input));
   rm_buf_end_subblock(result, rows_mark);
   rm_buf_append(result, styles.data + rows.size, styles.size - rows.size);
@@ -648,13 +789,16 @@ static rm_status change_root(rm_reader root, size_t start, size_t end,
   rm_idmap_init(&rewritten_rows.style_offsets);
   rm_idmap_init(&rewritten_rows.removed_newlines);
   rm_status status = load_rows(&t, root);
+
   if (status == RM_OK)
     status = rewrite_rows(&t, start, end, insertion, fresh, removed,
                           &rewritten_rows);
+
   if (status == RM_OK) {
     rm_buf_append(result, t.root.data + t.root.offset,
                   t.lists_start - t.root.offset);
     rm_subblock_mark lists_m = rm_buf_begin_subblock(result, 2);
+
     if (!t.has_lists) {
       rm_subblock_mark items_m = rm_buf_begin_subblock(result, 1);
 
@@ -671,6 +815,7 @@ static rm_status change_root(rm_reader root, size_t start, size_t end,
       rm_buf_append(result, t.lists.data + t.lists.offset,
                     t.items_start - t.lists.offset);
       rm_subblock_mark items_m = rm_buf_begin_subblock(result, 1);
+
       if (t.has_items) {
         rm_buf_append(result, t.items.data + t.items.offset,
                       t.rows_start - t.items.offset);
@@ -682,21 +827,26 @@ static rm_status change_root(rm_reader root, size_t start, size_t end,
       rm_write_varuint(result, rewritten_rows.count + t.surplus);
       rm_buf_append(result, rewritten_rows.bytes.bytes,
                     rewritten_rows.bytes.count);
+
       if (t.has_rows && t.rows_suffix_start < t.rows.size) {
         rm_buf_append(result, t.rows.data + t.rows_suffix_start,
                       t.rows.size - t.rows_suffix_start);
       }
+
       rm_buf_end_subblock(result, rows_m);
+
       if (t.has_items) {
         size_t after_rows = t.has_rows ? t.rows.size : t.rows_start;
         rm_buf_append(result, t.items.data + after_rows,
                       t.items.size - after_rows);
       }
+
       rm_buf_end_subblock(result, items_m);
 
       /* The style list only needs rewriting when a newline went. */
       rm_reader tail = t.lists;
       tail.offset = t.has_items ? t.items.size : t.items_start;
+
       if (rewritten_rows.style_offsets.count ||
           rewritten_rows.removed_newlines.count) {
         status = remap_styles(tail, fresh, &rewritten_rows.style_offsets,
@@ -706,6 +856,7 @@ static rm_status change_root(rm_reader root, size_t start, size_t end,
         rm_buf_append(result, tail.data + tail.offset,
                       rm_reader_remaining(&tail));
       }
+
       if (status == RM_OK) {
         rm_buf_end_subblock(result, lists_m);
         rm_buf_append(result, t.root.data + t.lists.size,
@@ -715,6 +866,7 @@ static rm_status change_root(rm_reader root, size_t start, size_t end,
 
     if (status == RM_OK) status = rmi_buf_status(result);
   }
+
   rm_idmap_free(&rewritten_rows.removed_newlines);
   rm_idmap_free(&rewritten_rows.style_offsets);
   rm_buf_free(&rewritten_rows.bytes);
@@ -731,9 +883,11 @@ static rm_status change_root(rm_reader root, size_t start, size_t end,
 static rm_status extract_text(const rm_page* page, rm_buf* flat) {
   for (size_t i = 0; page->has_text && i < page->text.paragraph_count; ++i) {
     if (i) rm_buf_append_byte(flat, '\n');
+
     rm_str s = page->text.paragraphs[i].text;
     rm_buf_append(flat, s.bytes, s.length);
   }
+
   return rmi_buf_status(flat);
 }
 
@@ -744,55 +898,68 @@ static rm_status update_stats(rm_reader body, rm_text_counts totals,
                               rm_buf* out) {
   if (totals.chars > UINT32_MAX || totals.lines > UINT32_MAX)
     return RM_ERR_TOO_MANY_TO_NUMBER;
+
   while (rm_reader_remaining(&body)) {
     size_t start = body.offset;
     uint32_t tag;
     uint8_t type;
+
     if (rm_read_tag(&body, &tag, &type) != RM_OK ||
         rmi_skip_tagged_value(&body, type, nullptr) != RM_OK) {
       rm_buf_append(out, body.data + start, body.size - start);
       break;
     }
+
     if (type == RM_TAG_BYTE4 && (tag == 3 || tag == 4)) {
       rm_buf_append(out, body.data + start, body.offset - start - 4);
       rm_write_u32(out, (uint32_t)(tag == 3 ? totals.chars : totals.lines));
     } else
       rm_buf_append(out, body.data + start, body.offset - start);
   }
+
   return rmi_buf_status(out);
 }
 
 /* The newest preferred column (SceneInfo tag 9) and the declared screen
  * size, which together give the column width. */
 typedef struct column_setting {
+  /* Stamp of the column write. */
   rm_crdt_id stamp;
+  /* The column mode. */
   uint64_t mode;
+  /* Declared screen width. */
   uint32_t screen_width;
+  /* Declared screen height. */
   uint32_t screen_height;
 } column_setting;
 
 /* A page without RootText still has a preferred column. Read it from
- * SceneInfo before creating its first text box. The fields are walked in the
- * firmware's fixed order, as in the layer editor. */
+ * SceneInfo in wire order. Paper Pro pages can put tag 7 before tag 6. */
 static void read_column_setting(rm_reader body, column_setting* column) {
-  static constexpr uint32_t kOrder[8] = {1, 2, 3, 5, 6, 7, 8, 9};
-  for (size_t i = 0; i < sizeof kOrder / sizeof *kOrder; ++i) {
-    uint32_t index = kOrder[i];
-    if (!rm_match_tag(&body, index, RM_TAG_LENGTH4)) continue;
-
+  while (body.offset < body.size) {
+    uint32_t index;
+    uint8_t type;
     rm_reader field = {0};
-    if (rm_read_subblock(&body, &field) != RM_OK) break;
+
+    if (rm_read_tag(&body, &index, &type) != RM_OK ||
+        rmi_skip_tagged_value(&body, type, &field) != RM_OK)
+      break;
+    if (type != RM_TAG_LENGTH4) continue;
+
     if (index == 5) {
       uint32_t width, height;
+
       if (rm_read_u32(&field, &width) == RM_OK &&
           rm_read_u32(&field, &height) == RM_OK && width && height) {
         column->screen_width = width;
         column->screen_height = height;
       }
+
     } else if (index == 9) {
       rm_reader value;
       uint64_t mode;
       rm_crdt_id stamp;
+
       if (rm_read_crdt(&field, 1, &stamp) == RM_OK &&
           sub(&field, 2, &value) == RM_OK &&
           rm_read_varuint(&value, &mode) == RM_OK &&
@@ -844,117 +1011,53 @@ static void empty_root(rm_buf* root, const column_setting* column) {
   rmi_write_text_settings_width(root, RM_CRDT_NONE, settings_width);
 }
 
-/* Choose the last root that can supply the visible text. A later root with
- * broken list boundaries or no finite origin leaves the earlier text on the
- * page. */
-static bool root_text_publishes(rm_reader body) {
-  rm_crdt_id ignored;
-  if (rm_read_crdt(&body, 1, &ignored) != RM_OK) return false;
-  bool has_origin = false;
-  while (body.offset < body.size) {
-    uint32_t index;
-    uint8_t type;
-    if (rm_read_tag(&body, &index, &type) != RM_OK) break;
-    if (type == RM_TAG_BYTE4) {
-      float raw;
-      if (rm_read_f32(&body, &raw) != RM_OK) break;
-      continue;
-    }
-    if (type != RM_TAG_LENGTH4) break;
-
-    uint32_t length;
-    size_t sub_end;
-    if (rm_read_u32(&body, &length) != RM_OK ||
-        !rm_fits_within(&body, length, body.size, &sub_end)) {
-      if (index == 2) return false;
-      break;
-    }
-    if (index == 2) {
-      rm_reader inner = body;
-      inner.size = sub_end;
-      if (rm_match_tag(&inner, 1, RM_TAG_LENGTH4)) {
-        rm_reader container;
-        if (rm_read_subblock(&inner, &container) != RM_OK) return false;
-        if (rm_match_tag(&container, 1, RM_TAG_LENGTH4)) {
-          rm_reader list;
-          if (rm_read_subblock(&container, &list) != RM_OK) return false;
-        }
-      }
-
-      bool found_styles = false;
-      while (inner.offset < sub_end) {
-        size_t sib_saved = inner.offset;
-        uint32_t sib_tag;
-        uint8_t sib_type;
-        if (rm_read_tag(&inner, &sib_tag, &sib_type) != RM_OK) break;
-        if (sib_tag == 2 && sib_type == RM_TAG_LENGTH4) {
-          inner.offset = sib_saved;
-          found_styles = true;
-          break;
-        }
-        if (rmi_skip_tagged_value(&inner, sib_type, nullptr) != RM_OK) break;
-      }
-
-      if (found_styles && rm_match_tag(&inner, 2, RM_TAG_LENGTH4)) {
-        rm_reader sc;
-        if (rm_read_subblock(&inner, &sc) != RM_OK) return false;
-        if (rm_match_tag(&sc, 1, RM_TAG_LENGTH4)) {
-          rm_reader sl;
-          if (rm_read_subblock(&sc, &sl) != RM_OK) return false;
-        }
-      }
-    } else if (index == 3 && length >= 16) {
-      double x, y;
-      if (rm_read_f64(&body, &x) == RM_OK && rm_read_f64(&body, &y) == RM_OK &&
-          isfinite(x) && isfinite(y))
-        has_origin = true;
-    }
-    body.offset = sub_end;
-  }
-  return has_origin;
-}
-
-/* Replace the effective root and update the page counters. Older text blocks
- * and unrelated scene items go out as they came in.
- *
- * `expected` is the whole text after the edit, used for the counters. A page
- * with no RootText that would publish gets a new one, appended after the
- * last block. */
+/* The caller already rejected incomplete pages, so every root publishes.
+ * Offsets in a merged sequence cannot safely be applied to one physical
+ * root. Refuse before writing any bytes. A page without a root gets one. */
 static rm_status rewrite_file(rm_reader r, size_t start, size_t end,
                               rm_str insertion, rm_crdt_id fresh,
                               const rm_buf* expected, rm_idmap* removed,
                               const rm_idmap* newline_ambiguous_ids,
                               rm_buf* file) {
   if (r.size < RM_HEADER_LENGTH) return RM_ERR_UNEXPECTED_EOF;
+
   size_t effective_root_start = SIZE_MAX;
   rm_reader scan = {.data = r.data, .size = r.size, .offset = RM_HEADER_LENGTH};
+
   while (rm_reader_remaining(&scan) >= 8) {
     rm_block_header b;
     RM_TRY(rm_read_block_header(&scan, &b));
+
     if (b.type == RM_BLOCK_ROOT_TEXT) {
-      rm_reader body = scan;
-      body.size = b.end;
-      if (root_text_publishes(body)) effective_root_start = b.start;
+      if (effective_root_start != SIZE_MAX) return RM_ERR_UNVERIFIED;
+
+      effective_root_start = b.start;
     }
+
     scan.offset = b.end;
   }
 
   rm_text_counts totals = {1, 1};
+
   if (expected != nullptr) {
     rm_text_counts_add(&totals, (const char*)expected->bytes, expected->count);
   }
+
   bool found = false;
   column_setting column = {0};
   size_t limit = rmi_block_limit();
   rm_buf_append(file, r.data, RM_HEADER_LENGTH);
   r.offset = RM_HEADER_LENGTH;
+
   while (rm_reader_remaining(&r) >= 8) {
     rm_block_header b;
     RM_TRY(rm_read_block_header(&r, &b));
 
     rm_reader body = r;
     body.size = b.end;
+
     if (b.type == RM_BLOCK_SCENE_INFO) read_column_setting(body, &column);
+
     if ((b.type == RM_BLOCK_ROOT_TEXT && b.start == effective_root_start) ||
         b.type == RM_BLOCK_PAGE_INFO) {
       rm_buf changed = {0};
@@ -963,9 +1066,11 @@ static rm_status rewrite_file(rm_reader r, size_t start, size_t end,
               ? change_root(body, start, end, insertion, fresh, removed,
                             newline_ambiguous_ids, &changed)
               : update_stats(body, totals, &changed);
+
       if (b.type == RM_BLOCK_ROOT_TEXT) found = true;
       if (status == RM_OK && changed.count > limit)
         status = RM_ERR_TOO_MANY_TO_NUMBER;
+
       if (status == RM_OK) {
         rm_write_u32(file, (uint32_t)changed.count);
         rm_buf_append(file, r.data + b.start + 4, 4);
@@ -973,28 +1078,36 @@ static rm_status rewrite_file(rm_reader r, size_t start, size_t end,
       }
 
       rm_buf_free(&changed);
+
       if (status != RM_OK) return status;
+
     } else
       rm_buf_append(file, r.data + b.start, b.end - b.start);
     r.offset = b.end;
   }
+
   if (!found) {
     rm_buf root = {0}, changed = {0};
     empty_root(&root, &column);
 
     rm_status status = rmi_buf_status(&root);
+
     if (status == RM_OK) {
       status = change_root((rm_reader){.data = root.bytes, .size = root.count},
                            start, end, insertion, fresh, removed,
                            newline_ambiguous_ids, &changed);
     }
+
     if (status == RM_OK)
       rm_write_top_block(file, RM_BLOCK_ROOT_TEXT, 1, 1, changed.bytes,
                          changed.count);
+
     rm_buf_free(&root);
     rm_buf_free(&changed);
+
     if (status != RM_OK) return status;
   }
+
   rm_buf_append(file, r.data + r.offset, rm_reader_remaining(&r));
   return rmi_buf_status(file);
 }
@@ -1010,7 +1123,9 @@ static bool is_boundary_sentinel(rm_crdt_id id) {
  * patch their registers in the candidate, copying untouched blocks verbatim.
  * A record is one anchor register and the block it sits in. */
 typedef struct anchor_record {
+  /* The anchor register's location. */
   rm_anchor_field field;
+  /* The header of the block the register is in. */
   rm_block_header block;
 } anchor_record;
 
@@ -1023,18 +1138,26 @@ static rm_status collect_anchors(rm_reader r, rm_vec* records,
     RM_TRY(rm_read_block_header(&r, &record.block));
     rm_reader body = r;
     body.size = r.offset = record.block.end;
+
     if (record.block.type != RM_BLOCK_TREE_NODE) continue;
+
     RM_TRY(rm_read_node_anchor(body, &record.field));
+
     if (!record.field.field_end) continue;
+
     uint64_t index;
+
     if (rm_idmap_get(winners, record.field.node, &index)) {
       const anchor_record* old = rm_vec_at(records, index);
+
       if (rm_stamp_newer(old->field.stamp, record.field.stamp)) continue;
     }
+
     if (!rm_idmap_set(winners, record.field.node, records->count) ||
         !rm_vec_push(records, &record))
       return RM_ERR_OUT_OF_MEMORY;
   }
+
   return RM_OK;
 }
 
@@ -1057,26 +1180,34 @@ static rm_status rewrite_anchors(rm_buf* file,
   rm_reader r = {.data = file->bytes, .size = file->count};
   size_t copied = 0;
   size_t limit = rmi_block_limit();
+
   for (size_t i = 0; i < records->count; ++i) {
     const anchor_record* record = rm_vec_at(records, i);
     rm_anchor_field anchor = record->field;
     rm_block_header b = record->block;
     uint64_t winning;
+
     if (!rm_idmap_get(winners, anchor.node, &winning) || i != winning) continue;
+
     uint64_t offset;
+
     if (!anchor.field_end || is_boundary_sentinel(anchor.target) ||
         !rm_idmap_get(removed, anchor.target, &offset))
       continue;
     if (rm_idmap_contains(ambiguous_ids, anchor.target))
       return RM_ERR_UNVERIFIED;
+
     if (offset >= inserted) {
       if (rm_idmap_contains(orig_edit_removed, anchor.node)) continue;
+
       return RM_ERR_UNVERIFIED;
     }
 
     /* The new anchor must win the LWW comparison against the old one. */
     rm_crdt_id stamp = advanced(fresh, inserted);
+
     if (!rm_stamp_newer(stamp, anchor.stamp)) return RM_ERR_INVALID_ARGUMENT;
+
     rm_buf_append(out, r.data + copied, b.start - copied);
     size_t body_len_at = out->count;
     rm_write_u32(out, 0);
@@ -1096,20 +1227,26 @@ static rm_status rewrite_anchors(rm_buf* file,
     size_t old = anchor.target_end - payload;
     uint64_t body_size = b.end - b.body - old + new_id_len;
     uint64_t sub_size = anchor.field_end - payload - old + new_id_len;
+
     if (body_size > limit || sub_size > limit) return RM_ERR_TOO_MANY_TO_NUMBER;
+
     rm_write_u32_at(out, body_len_at, (uint32_t)body_size);
     rm_write_u32_at(out, sub_len_at, (uint32_t)sub_size);
     copied = anchor.target_end;
   }
+
   if (copied) {
     rm_buf_append(out, r.data + copied, r.size - copied);
     rm_status o_st = rmi_buf_status(out);
+
     if (o_st != RM_OK) return o_st;
+
     rm_buf_free(file);
     *file = *out;
     *out = (rm_buf){0};
     *out_changed = true;
   }
+
   return RM_OK;
 }
 
@@ -1123,14 +1260,18 @@ static rm_status remap_anchors(rm_buf* file, const rm_idmap* orig_edit_removed,
   rm_vec records;
   rm_vec_init(&records, sizeof(anchor_record));
   rm_idmap winners = {0};
+
   if (file->count < RM_HEADER_LENGTH) return RM_ERR_UNEXPECTED_EOF;
+
   rm_reader r = {
       .data = file->bytes, .size = file->count, .offset = RM_HEADER_LENGTH};
   rm_status status = collect_anchors(r, &records, &winners);
+
   if (status == RM_OK)
     status =
         rewrite_anchors(file, orig_edit_removed, ambiguous_ids, removed, fresh,
                         inserted, out, &records, &winners, out_changed);
+
   rm_vec_free(&records);
   rm_idmap_free(&winners);
   return status;
@@ -1139,11 +1280,15 @@ static rm_status remap_anchors(rm_buf* file, const rm_idmap* orig_edit_removed,
 /* How a highlight's character-range field read: not there, read, or there
  * but unreadable. */
 typedef enum range_field_state : uint8_t {
+  /* The range field is not there. */
   RANGE_ABSENT = 0,
+  /* The range field was read. */
   RANGE_DECODED,
+  /* The range field is there but cannot be read. */
   RANGE_MALFORMED,
 } range_field_state;
 
+/* Whether a code point is an ASCII letter or digit. */
 static bool is_ascii_alnum(uint32_t cp) {
   return (cp >= '0' && cp <= '9') || (cp >= 'A' && cp <= 'Z') ||
          (cp >= 'a' && cp <= 'z');
@@ -1155,14 +1300,21 @@ static bool is_ascii_alnum(uint32_t cp) {
  * the edit's own one-for-one replacement; the two `next_*` arrays give the
  * next unchanged line break at or after each position. */
 typedef struct glyph_verify_prep {
+  /* Smaller of the old and new character counts. */
   size_t common_min;
+  /* First position where the old and new text lay out differently. */
   size_t first_layout_diff;
+  /* Whether the text after the common part changed. */
   bool trailing_changed;
+  /* Count of positions before each index whose character changed identity. */
   size_t* bad_prefix;
+  /* Next safe left-to-right line break at or after each position. */
   size_t* next_safe_ltr_break;
+  /* Next unchanged line break at or after each position. */
   size_t* next_unchanged_nl;
 } glyph_verify_prep;
 
+/* Free the arrays of a verification prep. */
 static void glyph_verify_prep_free(glyph_verify_prep* p) {
   free(p->bad_prefix);
   free(p->next_safe_ltr_break);
@@ -1182,12 +1334,15 @@ static bool layouts_equal_at(const rmi_text_flat_map* orig,
     return false;
   if (orig->is_inline_image[k] && !rm_crdt_equal(orig->ids[k], cand->ids[k]))
     return false;
+
   size_t p = orig->para_idx[k];
   const rmi_text_para_meta* op = &orig->paras[p];
   const rmi_text_para_meta* cp = &cand->paras[p];
+
   if (op->has_format != cp->has_format) return false;
   if (op->has_format && memcmp(&op->format, &cp->format, sizeof op->format))
     return false;
+
   return true;
 }
 
@@ -1206,6 +1361,7 @@ static rm_status glyph_verify_prep_build(const rmi_text_flat_map* orig,
       calloc(common_min + 1u, sizeof *out->next_safe_ltr_break);
   out->next_unchanged_nl =
       calloc(common_min + 1u, sizeof *out->next_unchanged_nl);
+
   if (!out->bad_prefix || !out->next_safe_ltr_break ||
       !out->next_unchanged_nl) {
     glyph_verify_prep_free(out);
@@ -1213,6 +1369,7 @@ static rm_status glyph_verify_prep_build(const rmi_text_flat_map* orig,
   }
 
   size_t first_layout_diff = 0;
+
   while (first_layout_diff < common_min &&
          layouts_equal_at(orig, cand, first_layout_diff)) {
 #ifdef RMLINES_TESTING
@@ -1220,16 +1377,19 @@ static rm_status glyph_verify_prep_build(const rmi_text_flat_map* orig,
 #endif
     first_layout_diff += 1u;
   }
+
   out->first_layout_diff = first_layout_diff;
   out->trailing_changed =
       first_layout_diff < orig->count || first_layout_diff < cand->count;
 
   out->bad_prefix[0] = 0;
+
   for (size_t k = 0; k < common_min; ++k) {
 #ifdef RMLINES_TESTING
     rm_test_glyph_check_count += 1u;
 #endif
     bool ok = k < first_layout_diff;
+
     if (ok) {
       if (rm_crdt_equal(orig->ids[k], cand->ids[k])) {
         ok = true;
@@ -1239,6 +1399,7 @@ static rm_status glyph_verify_prep_build(const rmi_text_flat_map* orig,
              rm_crdt_equal(cand->ids[k], advanced(fresh, (size_t)off));
       }
     }
+
     out->bad_prefix[k + 1u] = out->bad_prefix[k] + (ok ? 0u : 1u);
   }
 
@@ -1247,9 +1408,11 @@ static rm_status glyph_verify_prep_build(const rmi_text_flat_map* orig,
    * difference. */
   size_t next_nl = SIZE_MAX;
   size_t next_ltr = SIZE_MAX;
+
   for (size_t i = common_min + 1u; i-- > 0;) {
     if (i < first_layout_diff) {
       uint32_t sc = orig->scalars[i];
+
       if (sc == '\n') {
         next_nl = i;
         next_ltr = i;
@@ -1259,9 +1422,11 @@ static rm_status glyph_verify_prep_build(const rmi_text_flat_map* orig,
         next_ltr = i;
       }
     }
+
     out->next_unchanged_nl[i] = next_nl;
     out->next_safe_ltr_break[i] = next_ltr;
   }
+
   return RM_OK;
 }
 
@@ -1282,9 +1447,11 @@ static rm_status verify_and_rebuild_glyph_block(
   rm_str text = {.bytes = "", .length = 0};
   rm_item_preamble pre;
   RM_TRY(rm_parse_item_preamble(&body, &pre));
+
   if (pre.deleted != 0) return RM_OK;
 
   if (!rm_match_tag(&body, 6, RM_TAG_LENGTH4)) return RM_ERR_UNVERIFIED;
+
   rm_reader val;
   RM_TRY(rm_read_subblock(&body, &val));
   size_t val_head_in_body = val.offset - 4u; /* relative to data */
@@ -1296,33 +1463,44 @@ static rm_status verify_and_rebuild_glyph_block(
     uint32_t ignored;
     RM_TRY(rm_read_u32(&val, &ignored));
   }
+
   if (rm_match_tag(&val, 3, RM_TAG_BYTE4)) {
     uint32_t ignored;
     RM_TRY(rm_read_u32(&val, &ignored));
   }
 
   uint32_t color_id;
+
   if (!rm_match_tag(&val, 4, RM_TAG_BYTE4) ||
       rm_read_u32(&val, &color_id) != RM_OK)
     return RM_ERR_UNVERIFIED;
 
   if (rm_match_tag(&val, 5, RM_TAG_LENGTH4)) {
     uint32_t text_length;
+
     if (rm_read_u32(&val, &text_length) != RM_OK) return RM_ERR_UNVERIFIED;
+
     size_t text_end;
+
     if (!rm_fits_within(&val, text_length, val.size, &text_end))
       text_end = val.size;
+
     scratch = rm_arena_create();
+
     if (!scratch) return RM_ERR_OUT_OF_MEMORY;
+
     rm_status ts = rm_read_string(&val, text_end, scratch, &text);
+
     if (ts != RM_OK) {
       rm_arena_destroy(scratch);
       return ts;
     }
+
     val.offset = text_end;
   }
 
   rm_reader rect_data;
+
   if (!rm_match_tag(&val, 6, RM_TAG_LENGTH4) ||
       rm_read_subblock(&val, &rect_data) != RM_OK) {
     rm_arena_destroy(scratch);
@@ -1342,10 +1520,13 @@ static rm_status verify_and_rebuild_glyph_block(
     size_t fstart = val.offset;
     uint32_t tag;
     uint8_t type;
+
     if (rm_read_tag(&val, &tag, &type) != RM_OK) {
       if (!saw_post_range) tail_truncated_in_range = true;
+
       break;
     }
+
     if (tag == 7) {
       if (tag7_st != RANGE_ABSENT || type != RM_TAG_ID ||
           rm_read_bare_crdt(&val, &orig_first) != RM_OK) {
@@ -1372,11 +1553,14 @@ static rm_status verify_and_rebuild_glyph_block(
         tag9_st = RANGE_MALFORMED;
         break;
       }
+
       tag9_st = RANGE_DECODED;
     } else {
       if (tag > 9) saw_post_range = true;
+
       if (rmi_skip_tagged_value(&val, type, nullptr) != RM_OK) {
         if (tag <= 9) tail_truncated_in_range = true;
+
         break;
       }
     }
@@ -1399,13 +1583,17 @@ static rm_status verify_and_rebuild_glyph_block(
     rm_arena_destroy(scratch);
     return RM_ERR_UNVERIFIED;
   }
+
   bool include_last = tag9_st == RANGE_DECODED && include_flag != 0;
+
   if (rm_crdt_equal(orig_first, RM_CRDT_NONE) ||
       rm_idmap_contains(&orig->ambiguous_ids, orig_first)) {
     rm_arena_destroy(scratch);
     return RM_ERR_UNVERIFIED;
   }
+
   uint64_t p_first;
+
   if (!rm_idmap_get(&orig->pos_of, orig_first, &p_first) ||
       p_first >= orig->count) {
     rm_arena_destroy(scratch);
@@ -1414,13 +1602,16 @@ static rm_status verify_and_rebuild_glyph_block(
 
   size_t sel_lo = (size_t)p_first;
   size_t sel_hi = sel_lo + 1u;
+
   if (tag8_st == RANGE_DECODED) {
     if (rm_crdt_equal(orig_last, RM_CRDT_NONE) ||
         rm_idmap_contains(&orig->ambiguous_ids, orig_last)) {
       rm_arena_destroy(scratch);
       return RM_ERR_UNVERIFIED;
     }
+
     uint64_t p_last;
+
     if (!rm_idmap_get(&orig->pos_of, orig_last, &p_last) ||
         p_last >= orig->count) {
       rm_arena_destroy(scratch);
@@ -1431,8 +1622,10 @@ static rm_status verify_and_rebuild_glyph_block(
       rm_arena_destroy(scratch);
       return RM_ERR_UNVERIFIED;
     }
+
     sel_hi = (size_t)p_last + (include_last ? 1u : 0u);
   }
+
   /* Every highlighted character must keep its layout and either keep its ID
    * or be replaced one for one by the edit. */
   if (sel_hi > cand->count || sel_lo > prep->first_layout_diff ||
@@ -1447,6 +1640,7 @@ static rm_status verify_and_rebuild_glyph_block(
   size_t cand_bhi = cand->byte_at[sel_hi];
   size_t orig_len = orig_bhi - orig_blo;
   size_t cand_len = cand_bhi - cand_blo;
+
   if (orig_len != cand_len) {
     rm_arena_destroy(scratch);
     return RM_ERR_UNVERIFIED;
@@ -1460,12 +1654,14 @@ static rm_status verify_and_rebuild_glyph_block(
     bool orig_matched =
         text.length == orig_len &&
         memcmp(text.bytes, orig->utf8 + orig_blo, orig_len) == 0;
+
     if (orig_matched &&
         memcmp(text.bytes, cand->utf8 + cand_blo, cand_len) != 0) {
       rm_arena_destroy(scratch);
       return RM_ERR_UNVERIFIED;
     }
   }
+
   rm_arena_destroy(scratch);
   scratch = nullptr;
 
@@ -1491,18 +1687,23 @@ static rm_status verify_and_rebuild_glyph_block(
                 is_ascii_alnum(orig->scalars[sel_hi - 1u]) &&
                 sel_hi + 1u < orig->count &&
                 is_ascii_alnum(orig->scalars[sel_hi + 1u])));
+
     if (!c1 && !c2 && !c3) return RM_ERR_UNVERIFIED;
   }
 
   rm_crdt_id new_first = cand->ids[sel_lo];
+
   if (rm_crdt_equal(new_first, RM_CRDT_NONE) ||
       rm_idmap_contains(&cand->ambiguous_ids, new_first))
     return RM_ERR_UNVERIFIED;
 
   rm_crdt_id new_last = orig_last;
+
   if (tag8_st == RANGE_DECODED) {
     if (!include_last && sel_hi >= cand->count) return RM_ERR_UNVERIFIED;
+
     new_last = include_last ? cand->ids[sel_hi - 1u] : cand->ids[sel_hi];
+
     if (rm_crdt_equal(new_last, RM_CRDT_NONE) ||
         rm_idmap_contains(&cand->ambiguous_ids, new_last))
       return RM_ERR_UNVERIFIED;
@@ -1510,6 +1711,7 @@ static rm_status verify_and_rebuild_glyph_block(
 
   bool ch7 = !rm_crdt_equal(new_first, orig_first);
   bool ch8 = (tag8_st == RANGE_DECODED) && !rm_crdt_equal(new_last, orig_last);
+
   if (!ch7 && !ch8) return RM_OK;
 
   /* Rewrite the value with the changed IDs in place, whichever comes first,
@@ -1517,6 +1719,7 @@ static rm_status verify_and_rebuild_glyph_block(
    * lengths. */
   rm_buf new_val = {0};
   size_t vcur = val_head_in_body + 4u;
+
   if (ch7 && ch8) {
     if (tag7_pos < tag8_pos) {
       rm_buf_append(&new_val, body.data + vcur, tag7_pos - vcur);
@@ -1531,6 +1734,7 @@ static rm_status verify_and_rebuild_glyph_block(
       rm_write_id(&new_val, 7, new_first);
       vcur = tag7_end;
     }
+
   } else if (ch7) {
     rm_buf_append(&new_val, body.data + vcur, tag7_pos - vcur);
 
@@ -1541,16 +1745,20 @@ static rm_status verify_and_rebuild_glyph_block(
     rm_write_id(&new_val, 8, new_last);
     vcur = tag8_end;
   }
+
   rm_buf_append(&new_val, body.data + vcur, val.size - vcur);
 
   size_t limit = rmi_block_limit();
   size_t new_body_len =
       (val_head_in_body - b.body) + 4u + new_val.count + (b.end - val.size);
+
   if (new_val.count > limit || new_body_len > limit) {
     rm_buf_free(&new_val);
     return RM_ERR_TOO_MANY_TO_NUMBER;
   }
+
   rm_status nst = rmi_buf_status(&new_val);
+
   if (nst != RM_OK) {
     rm_buf_free(&new_val);
     return nst;
@@ -1583,21 +1791,26 @@ static rm_status remap_glyph_ranges(rm_buf* file,
   rm_reader probe = {
       .data = file->bytes, .size = file->count, .offset = RM_HEADER_LENGTH};
   bool any_glyph = false;
+
   while (rm_reader_remaining(&probe) >= 8) {
     rm_block_header b;
     RM_TRY(rm_read_block_header(&probe, &b));
+
     if (b.type == RM_BLOCK_SCENE_GLYPH_ITEM) {
       rm_reader body = probe;
       body.size = b.end;
       rm_item_preamble pre;
+
       if (rm_parse_item_preamble(&body, &pre) == RM_OK && pre.deleted == 0 &&
           !rm_idmap_contains(orig_edit_removed, pre.parent)) {
         any_glyph = true;
         break;
       }
     }
+
     probe.offset = b.end;
   }
+
   if (!any_glyph) return RM_OK;
 
   glyph_verify_prep prep = {0};
@@ -1612,11 +1825,14 @@ static rm_status remap_glyph_ranges(rm_buf* file,
   while (rm_reader_remaining(&r) >= 8) {
     rm_block_header b;
     status = rm_read_block_header(&r, &b);
+
     if (status != RM_OK) break;
+
     if (b.type == RM_BLOCK_SCENE_GLYPH_ITEM) {
       rm_reader body = r;
       body.size = b.end;
       rm_item_preamble pre;
+
       if (rm_parse_item_preamble(&body, &pre) == RM_OK && pre.deleted == 0 &&
           !rm_idmap_contains(orig_edit_removed, pre.parent)) {
         rm_reader full_body = r;
@@ -1625,6 +1841,7 @@ static rm_status remap_glyph_ranges(rm_buf* file,
         bool mod = false;
         status = verify_and_rebuild_glyph_block(orig, cand, &prep, b, full_body,
                                                 &rebuilt, &mod);
+
         if (status != RM_OK) {
           rm_buf_free(&rebuilt);
           break;
@@ -1637,22 +1854,27 @@ static rm_status remap_glyph_ranges(rm_buf* file,
           copied = b.end;
           *out_changed = true;
         }
+
         rm_buf_free(&rebuilt);
       }
     }
+
     r.offset = b.end;
   }
 
   glyph_verify_prep_free(&prep);
+
   if (status == RM_OK && *out_changed) {
     rm_buf_append(&out, file->bytes + copied, file->count - copied);
     status = rmi_buf_status(&out);
+
     if (status == RM_OK) {
       rm_buf_free(file);
       *file = out;
       out = (rm_buf){0};
     }
   }
+
   rm_buf_free(&out);
   return status;
 }
@@ -1673,9 +1895,11 @@ rm_status rm_test_verify_glyph_deletion(rm_buf* candidate,
  * scalar inside its paragraph. */
 static size_t count_newlines(const char* bytes, size_t len) {
   size_t n = 0;
+
   for (size_t i = 0; i < len; ++i) {
     if (bytes[i] == '\n') ++n;
   }
+
   return n;
 }
 
@@ -1687,44 +1911,57 @@ static bool verify_styles(const rm_page* before_page, const rm_page* after_page,
                           const rm_buf* flat_before, const rm_buf* flat_after) {
   if (!after_page->has_text) return before_page->has_text == false;
   if (!before_page->has_text) return true;
+
   size_t rem_nl = 0;
+
   if (remove) {
     rm_str fb = {(const char*)flat_before->bytes, flat_before->count};
     size_t b0 = byte_at(fb, start), b1 = byte_at(fb, start + remove);
     rem_nl = count_newlines(fb.bytes + b0, b1 - b0);
   }
+
   size_t ins_nl = 0;
+
   if (insert_count) {
     rm_str fa = {(const char*)flat_after->bytes, flat_after->count};
     size_t b0 = byte_at(fa, start), b1 = byte_at(fa, start + insert_count);
     ins_nl = count_newlines(fa.bytes + b0, b1 - b0);
   }
+
   size_t before_p = before_page->text.paragraph_count;
   size_t after_p = after_page->text.paragraph_count;
+
   if (after_p != before_p - rem_nl + ins_nl) return false;
 
   /* Prefix paragraphs strictly before the edited paragraph retain formats. */
   rm_str fb = {(const char*)flat_before->bytes, flat_before->count};
   size_t prefix_nl = count_newlines(fb.bytes, byte_at(fb, start));
+
   for (size_t i = 0; i < prefix_nl && i < before_p && i < after_p; ++i) {
     const rm_paragraph* bp = &before_page->text.paragraphs[i];
     const rm_paragraph* ap = &after_page->text.paragraphs[i];
+
     if (bp->has_format != ap->has_format) return false;
     if (bp->has_format && memcmp(&bp->format, &ap->format, sizeof bp->format))
       return false;
   }
+
   /* Tail paragraphs strictly after the edited range retain formats. */
   size_t suffix_start_before = prefix_nl + rem_nl + 1u;
   size_t suffix_start_after = prefix_nl + ins_nl + 1u;
+
   while (suffix_start_before < before_p && suffix_start_after < after_p) {
     const rm_paragraph* bp = &before_page->text.paragraphs[suffix_start_before];
     const rm_paragraph* ap = &after_page->text.paragraphs[suffix_start_after];
+
     if (bp->has_format != ap->has_format) return false;
     if (bp->has_format && memcmp(&bp->format, &ap->format, sizeof bp->format))
       return false;
+
     ++suffix_start_before;
     ++suffix_start_after;
   }
+
   return true;
 }
 
@@ -1740,6 +1977,7 @@ rm_status rmi_edit_replace_text(const uint8_t* data, size_t size, size_t start,
                                 rmi_edit_candidate* out, rm_error* error) {
   *out = (rmi_edit_candidate){0};
   if (error) *error = (rm_error){0};
+
   rm_status status = RM_ERR_INVALID_ARGUMENT;
   rm_buf original = {0}, expected = {0}, candidate = {0}, actual = {0};
   rm_idmap removed = {0};
@@ -1753,19 +1991,25 @@ rm_status rmi_edit_replace_text(const uint8_t* data, size_t size, size_t start,
   bool have_edit_state = false;
 
   if (!data || !utf8 || remove > SIZE_MAX - start) goto done;
+
   size_t bytes = strlen(utf8);
   size_t bound = rm_utf8_repair_bound(bytes);
+
   if (!bound) goto done;
+
   valid = malloc(bound);
+
   if (!valid) {
     status = RM_ERR_OUT_OF_MEMORY;
     goto done;
   }
+
   size_t length = rm_utf8_repair(utf8, bytes, valid);
   size_t count = rm_utf8_scalar_count(valid, length);
 
   /* One operation stamp serves every anchor register this edit remaps. */
   if (count == SIZE_MAX) goto done;
+
   size_t needed = count + (count && remove ? 1 : 0);
 
   /* The original page must read whole: the rewrite copies blocks it does
@@ -1773,35 +2017,46 @@ rm_status rmi_edit_replace_text(const uint8_t* data, size_t size, size_t start,
   status = rmi_parse_page_with_edit_state(data, size, &orig_page, &orig_map,
                                           &orig_edit_removed, error);
   have_edit_state = true;
+
   if (status != RM_OK) goto done;
+
   if (orig_page->skipped_blocks != 0) {
     status = RM_ERR_INCOMPLETE_PAGE;
+
     if (error) {
       *error = (rm_error){.status = RM_ERR_INCOMPLETE_PAGE,
                           .value = (long)orig_page->skipped_blocks};
     }
+
     goto done;
   }
 
   status = rmi_scene_check_ids(data, size, id, needed, error);
+
   if (status != RM_OK) goto done;
 
   status = extract_text(orig_page, &original);
+
   if (status != RM_OK) goto done;
 
   rm_str flat = {(const char*)original.bytes, original.count};
+
   if (start + remove > rm_utf8_scalar_count(flat.bytes, flat.length)) {
     status = RM_ERR_INVALID_ARGUMENT;
     goto done;
   }
+
   /* Nothing to remove or insert: return the page unchanged. */
   if (!count && !remove) {
     uint8_t* copy = malloc(size ? size : 1);
+
     if (!copy) {
       status = RM_ERR_OUT_OF_MEMORY;
       goto done;
     }
+
     if (size) memcpy(copy, data, size);
+
     out->bytes = copy;
     out->size = size;
     out->verified = true;
@@ -1813,31 +2068,42 @@ rm_status rmi_edit_replace_text(const uint8_t* data, size_t size, size_t start,
   size_t left = byte_at(flat, start), right = byte_at(flat, start + remove);
   rm_buf_append(&expected, flat.bytes, left);
   rm_buf_append(&expected, valid, length);
+
   if (flat.length > right)
     rm_buf_append(&expected, flat.bytes + right, flat.length - right);
+
   status = rmi_buf_status(&expected);
+
   if (status != RM_OK) goto done;
 
   status = rewrite_file((rm_reader){.data = data, .size = size}, start,
                         start + remove, (rm_str){valid, length}, rm_crdt_of(id),
                         &expected, &removed, &orig_map.newline_ambiguous_ids,
                         &candidate);
+
   if (status != RM_OK) goto done;
 
   /* Read the candidate back as the page reader would and compare its text
    * and styles with what was asked for. */
   status = rmi_parse_page_with_edit_state(
       candidate.bytes, candidate.count, &cand_page, &cand_map, nullptr, error);
+
   if (status != RM_OK) goto done;
+
   if (cand_page->skipped_blocks != 0) {
     status = RM_ERR_INCOMPLETE_PAGE;
+
     if (error)
       *error = (rm_error){.status = RM_ERR_INCOMPLETE_PAGE,
                           .value = (long)cand_page->skipped_blocks};
+
     goto done;
   }
+
   status = extract_text(cand_page, &actual);
+
   if (status != RM_OK) goto done;
+
   if (actual.count != expected.count ||
       (actual.count && memcmp(actual.bytes, expected.bytes, actual.count)) ||
       !verify_styles(orig_page, cand_page, start, remove, count, &original,
@@ -1848,35 +2114,46 @@ rm_status rmi_edit_replace_text(const uint8_t* data, size_t size, size_t start,
 
   /* Then move handwriting anchors and highlights off removed characters. */
   bool anchors_changed = false;
+
   if (removed.count) {
     status = remap_anchors(&candidate, &orig_edit_removed,
                            &orig_map.ambiguous_ids, &removed, rm_crdt_of(id),
                            count, &anchored, &anchors_changed);
+
     if (status != RM_OK) goto done;
   }
 
   bool glyphs_changed = false;
+
   if (count || remove) {
     status =
         remap_glyph_ranges(&candidate, &orig_edit_removed, &orig_map, &cand_map,
                            &removed, rm_crdt_of(id), count, &glyphs_changed);
+
     if (status != RM_OK) goto done;
   }
 
   /* Those passes rewrote blocks again; read the result once more. */
   if (anchors_changed || glyphs_changed) {
     status = rm_parse_page(candidate.bytes, candidate.count, &post_page, error);
+
     if (status != RM_OK) goto done;
+
     if (post_page->skipped_blocks != 0) {
       status = RM_ERR_INCOMPLETE_PAGE;
+
       if (error)
         *error = (rm_error){.status = RM_ERR_INCOMPLETE_PAGE,
                             .value = (long)post_page->skipped_blocks};
+
       goto done;
     }
+
     rm_buf_free(&actual);
     status = extract_text(post_page, &actual);
+
     if (status != RM_OK) goto done;
+
     if (actual.count != expected.count ||
         (actual.count && memcmp(actual.bytes, expected.bytes, actual.count)) ||
         !verify_styles(orig_page, post_page, start, remove, count, &original,
@@ -1888,10 +2165,12 @@ rm_status rmi_edit_replace_text(const uint8_t* data, size_t size, size_t start,
 
   size_t out_size = 0;
   uint8_t* output = rm_buf_take(&candidate, &out_size);
+
   if (!output) {
     status = RM_ERR_OUT_OF_MEMORY;
     goto done;
   }
+
   out->bytes = output;
   out->size = out_size;
   out->verified = true;
@@ -1903,6 +2182,7 @@ done:
     rmi_text_flat_map_free(&cand_map);
     rm_idmap_free(&orig_edit_removed);
   }
+
   rm_page_free(post_page);
   rm_page_free(cand_page);
   rm_page_free(orig_page);

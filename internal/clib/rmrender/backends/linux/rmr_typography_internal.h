@@ -12,19 +12,21 @@
 
 #include "rmr_linux_internal.h"
 
+/* A Linux font set: its reference count, font files and Pango fonts. */
 struct rmr_linux_fonts {
-  atomic_size_t references;
-  FcConfig* config;
+  atomic_size_t references; /* Number of holders of the font set. */
+  FcConfig* config;         /* The Fontconfig configuration of the set. */
+  /* Characters each face covers without fallback. */
   FcCharSet* base_characters[5];
-  PangoFontMap* map;
-  int fds[14];
+  PangoFontMap* map; /* The Pango font map the layouts use. */
+  int fds[14]; /* File descriptors of the font files, one per face and style. */
 
 #ifndef __linux__
   /* Font files Fontconfig loads: private temporary files removed with the
    * fonts, or on Windows shared cache files that are kept. */
   char* paths[14];
 #endif
-  bool has_emoji;
+  bool has_emoji; /* Whether the set has an emoji font. */
 };
 
 /* Builds a new Pango layout shaping text for face/size/bold/italic, with the

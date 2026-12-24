@@ -26,6 +26,7 @@
  * a FreeType library across font maps, even when their faces differ. The
  * recursive lock also covers layout cleanup called from a failed operation. */
 RMR_API void rmr_linux_font_lock(void);
+/* Unlocks the mutex that serializes Pango and Cairo font use. */
 RMR_API void rmr_linux_font_unlock(void);
 
 /* Fetches a native bookmark within the core reader's accepted entry count.
@@ -37,10 +38,11 @@ RMR_API FPDF_BOOKMARK rmr_linux_bookmark_next(FPDF_DOCUMENT document,
                                               size_t* remaining,
                                               bool* overflow);
 
+/* A growable byte sink that Cairo and PDFium write to. */
 typedef struct {
-  rmr_buffer data;
-  size_t capacity, maximum;
-  rmr_status status;
+  rmr_buffer data;          /* The bytes written so far. */
+  size_t capacity, maximum; /* Allocated size and the largest size allowed. */
+  rmr_status status;        /* The first error a write hit. */
 } rmr_sink;
 
 /* Fills the optional error with s and message and returns s unchanged. */
@@ -62,6 +64,13 @@ rmr_status rmr_linux_builder_error(rmr_error* e, rmr_status s,
 RMR_API cairo_status_t rmr_linux_write(void* ctx, const unsigned char* data,
                                        unsigned int size);
 
+/* Map the rotated visible box to the top-down unit square. */
+rmr_transform rmr_pdfium_normalize(rmr_rect box, int rotation);
+
+/* Repair an empty crop on a private PDFium document before rendering or
+ * importing a form. */
+bool rmr_pdfium_visible_box(FPDF_PAGE page, rmr_rect media, FS_RECTF* box);
+
 /* Composes t with the inverse of page's raw, pre-rotation coordinate
  * mapping. */
 rmr_transform rmr_pdfium_raw_transform(FPDF_PAGE page, rmr_transform t);
@@ -81,7 +90,7 @@ rmr_status rmr_pdfium_save(FPDF_DOCUMENT doc, const rmr_limits* limits,
 /* Copies page index of source into dest as a transformed form XObject
  * placed on page. */
 rmr_status rmr_pdfium_form(FPDF_DOCUMENT dest, FPDF_PAGE page,
-                           FPDF_DOCUMENT source, size_t index,
+                           FPDF_DOCUMENT source, size_t index, rmr_rect media,
                            rmr_transform transform);
 
 /* Renders count plans/sheets into a new multi-page PDF after validating
@@ -106,10 +115,12 @@ typedef rmr_status (*rmr_linux_page_fn)(void* context, size_t page,
  * and every part is imported into builder in drawing order. */
 typedef struct rmr_linux_parts rmr_linux_parts;
 
+/* Creates the parts of a PDF that the given builder will assemble. */
 rmr_status rmr_linux_parts_create(rmr_pdf_builder* builder,
                                   rmr_linux_page_fn done, void* context,
                                   rmr_progress* progress,
                                   rmr_linux_parts** out);
+/* Frees the parts of a PDF. */
 void rmr_linux_parts_free(rmr_linux_parts* parts);
 
 /* Draws plan on sheet as page `page`'s parts and queues their finishing; the

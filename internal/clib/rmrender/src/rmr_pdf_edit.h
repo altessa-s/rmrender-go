@@ -16,6 +16,7 @@ RMR_API rmr_status rmr_pdf_incremental_output(
     size_t count, const rmr_limits* limits, rmr_cancel_fn cancel, void* context,
     const rmr_output* output, rmr_buffer* out,
     rmr_pdf_incremental_report* report, rmr_error* error);
+/* Rewrites a source PDF and streams the result to an output. */
 RMR_API rmr_status rmr_pdf_rewrite_output(const uint8_t* source, size_t size,
                                           const rmr_limits* limits,
                                           rmr_cancel_fn cancel, void* context,
@@ -39,6 +40,7 @@ RMR_API rmr_status rmr_pdf_rewrite_output(const uint8_t* source, size_t size,
  * own. */
 typedef struct rmr_pdf_update rmr_pdf_update;
 
+/* Starts an incremental update of a source PDF. */
 RMR_API rmr_status rmr_pdf_update_create(const uint8_t* source, size_t size,
                                          bool fresh, const rmr_limits* limits,
                                          rmr_cancel_fn cancel, void* context,
@@ -73,17 +75,20 @@ RMR_API rmr_status rmr_pdf_clip(const uint8_t* pdf, size_t size,
                                 rmr_path_view path, rmr_transform transform,
                                 const rmr_limits* limits, rmr_buffer* out);
 
+/* A destination in the PDF outline or a link. */
 typedef struct {
-  size_t page;
-  rmr_point point;
+  size_t page;     /* Zero-based page the destination lies on. */
+  rmr_point point; /* The point on the page, in page units. */
 } rmr_pdf_destination;
 
+/* A link whose target is a page of the same document. */
 typedef struct {
-  size_t page;
-  rmr_rect rect;
-  rmr_pdf_destination destination;
+  size_t page;                     /* Zero-based page the link lies on. */
+  rmr_rect rect;                   /* The link's rectangle on the page. */
+  rmr_pdf_destination destination; /* Where the link goes. */
 } rmr_pdf_local_link;
 
+/* One entry of the PDF outline. */
 typedef struct {
   size_t parent; /* SIZE_MAX for top level; otherwise an earlier entry. */
   const uint8_t* title; /* UTF-16LE, without trailing NUL. */
@@ -130,6 +135,7 @@ RMR_API size_t rmr_plan_background(const rmr_plan* plan);
  * maximum_elements; cancel is polled as objects are written. */
 typedef struct rmr_pdf_builder rmr_pdf_builder;
 
+/* Creates a PDF builder. */
 RMR_API rmr_status rmr_pdf_builder_create(const rmr_limits* limits,
                                           rmr_cancel_fn cancel, void* context,
                                           rmr_pdf_builder** out);
@@ -168,10 +174,14 @@ RMR_API rmr_status rmr_pdf_builder_append(rmr_pdf_builder* builder,
  * and RMRc<n> (color spaces) after their object numbers n, each listed once.
  * The stream before must leave the graphics state as it found it. */
 typedef struct {
-  size_t page;
+  size_t page; /* Zero-based page the objects belong to. */
+  /* Object number of the content stream drawn after the page's own, or 0. */
   uint32_t contents;
+  /* Object numbers of the XObjects, graphics states and color spaces to add. */
   const uint32_t *xobjects, *states, *spaces;
+  /* Number of entries in each of those three lists. */
   size_t xobject_count, state_count, space_count;
+  /* Object number of the content stream drawn before the page's own, or 0. */
   uint32_t before;
 } rmr_pdf_page_objects;
 
@@ -223,5 +233,17 @@ RMR_API rmr_status rmr_pdf_builder_finish(rmr_pdf_builder* builder,
                                           const rmr_pdf_outline* outline,
                                           size_t outline_count, rmr_buffer* out,
                                           rmr_error* error);
+
+/* The affine transform that applies a and then b. Shared by the backends,
+ * which compose page, image and sheet transforms with it. */
+RMR_API rmr_transform rmr_transform_concat(rmr_transform a, rmr_transform b);
+
+/* rmr_pdf_pages for one page: parses source once under the limits, checks
+ * every page's geometry as rmr_pdf_pages does, reports the page count and,
+ * when index is below it, writes that page's geometry to page. */
+RMR_API rmr_status rmr_pdf_page_at(const uint8_t* source, size_t size,
+                                   const rmr_limits* limits, size_t index,
+                                   rmr_pdf_page_geometry* page, size_t* count,
+                                   rmr_error* error);
 
 #endif

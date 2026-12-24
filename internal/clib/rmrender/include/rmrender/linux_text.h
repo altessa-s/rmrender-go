@@ -30,6 +30,7 @@ typedef struct rmr_linux_fonts rmr_linux_fonts;
  * no-op. */
 RMR_API void rmr_linux_fonts_free(rmr_linux_fonts* fonts);
 
+/* A text layout produced by the Linux backend. */
 typedef struct rmr_linux_layout rmr_linux_layout;
 
 /* Snapshot text and build immutable paragraph/line geometry with Pango.

@@ -10,20 +10,22 @@
  * transform maps its unrotated PDF coordinates into the original page's PDF
  * coordinates, before /Rotate. Existing page coordinates never move. */
 typedef struct {
-  size_t page;
-  const uint8_t* pdf;
-  size_t size;
+  size_t page; /* Page of the source the overlay is drawn on, zero-based. */
+  const uint8_t* pdf; /* The single-page overlay PDF. */
+  size_t size;        /* Size of the overlay PDF in bytes. */
+  /* Maps the overlay into the page's PDF coordinates. */
   rmr_transform transform;
-  bool replace_box;
+  bool replace_box; /* Whether box replaces the page's MediaBox. */
   rmr_rect
       box; /* New MediaBox; original MediaBox becomes ArtBox. An intentional
             * CropBox distinct from MediaBox is retained, including inherited
             * crops. Otherwise CropBox grows with the new MediaBox. */
 } rmr_pdf_overlay;
 
+/* What an incremental update changed. */
 typedef struct {
-  size_t pages_updated;
-  size_t original_bytes;
+  size_t pages_updated;  /* Number of pages that were changed. */
+  size_t original_bytes; /* Size of the original file in bytes. */
   /* Signed revisions remain byte-for-byte intact; this is NOT validation
    * of cryptographic signatures or permission to change certified files. */
   bool original_revision_preserved;
@@ -84,9 +86,10 @@ typedef struct {
 /* A source page as rmr_pdf_incremental resolves it: inherited MediaBox
  * (normalised to positive size) and /Rotate (0, 90, 180 or 270). */
 typedef struct {
-  rmr_rect media;
+  rmr_rect media; /* The page's MediaBox. */
+  /* Whether the page has a MediaBox of its own or an inherited one. */
   bool has_media;
-  int32_t rotate;
+  int32_t rotate; /* Rotation in degrees. */
 } rmr_pdf_page_geometry;
 
 /* Reports the page count and per-page geometry of the source page tree that
@@ -100,21 +103,28 @@ typedef struct {
                                                size_t capacity, size_t* count,
                                                rmr_error* error);
 
+/* The drawing of one source PDF page: its marks, plan and overlay. */
 typedef struct {
-  const rmr_plan* marks;
-  rmr_sheet sheet;
-  rmr_rect source_rect; /* Original displayed page in .rm coordinates. */
+  const rmr_plan* marks; /* The marks that sit on the page. */
+  rmr_sheet sheet;       /* The sheet the page is drawn on. */
+  rmr_rect source_rect;  /* Rotated CropBox clipped to MediaBox, in .rm
+                            coordinates. */
   size_t source_page;
+  /* Whether the page has a source page, and whether its source is shown. */
   bool has_source, source_visible;
 } rmr_pdf_page;
 
+/* What a PDF rewrite kept and dropped, counted in links. */
 typedef struct {
+  /* How many links were kept and how many were dropped. */
   size_t links_preserved, links_dropped;
 } rmr_pdf_report;
 
+/* What a document export rendered and skipped, counted in pages. */
 typedef struct {
+  /* Pages in the document, pages drawn, blocks skipped and sources refused. */
   size_t document_pages, rendered_pages, skipped_blocks, refused_sources;
-  rmr_pdf_report pdf;
+  rmr_pdf_report pdf; /* What the PDF stage kept and dropped. */
 } rmr_document_report;
 
 #endif

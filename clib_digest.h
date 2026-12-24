@@ -6,10 +6,10 @@
 //
 // A digest of every file under internal/clib, which holds:
 //
-//   rmrender-lib v1.6.3 191d0cecf6eb5d24b8cfc4ad9f587e76ec807143
-//   rmlines-lib v1.2.1 3cee19f68fa50ac95285fdb5b8c3f42d031eb351
-//   rmdoc-lib v1.2.0 d3a839df42af1c0ea12cbbb3d9a43b25764cce1d
-//   rmmarks-lib v1.1.3 db96865f336548b9c5e53fa4519a7773a67b6240
+//   rmrender-lib v1.6.4 da649982bee8c6c7b9c14ec8166ed99cb2ca3860
+//   rmlines-lib v1.2.2 37bd71e10ee383fa46baaf48d1f25e4b12c3c12f
+//   rmdoc-lib v1.2.1 cde2c0b6c416e1201054cc8797481a207f75afd1
+//   rmmarks-lib v1.1.4 334aa981a262d7f7321ad7e0568ebe3c828841f3
 //
 // TestVendoredDigest recomputes the digest from the committed tree, so that a
 // hand edit or a partial update of the vendored sources fails a test instead
@@ -18,6 +18,6 @@
 #ifndef RMRENDER_GO_CLIB_DIGEST_H
 #define RMRENDER_GO_CLIB_DIGEST_H
 
-#define RMRENDER_GO_CLIB_DIGEST "40e2963fdce66b1c8f76d75c5dcb8e3339f9e7d814dbcfc6034873cdd28fe987"
+#define RMRENDER_GO_CLIB_DIGEST "363ebb3947a417c622ff8b7e06023c9280d4df2bbc26576a6b1947261758e032"
 
 #endif

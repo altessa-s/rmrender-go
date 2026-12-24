@@ -34,16 +34,20 @@
  * backend is responsible for transactional output and releasing its resources.
  * Callbacks return a status; execution identifies the failing draw in error. */
 typedef struct {
-  uint32_t abi_version;
-  size_t struct_size;
-  uint64_t capabilities;
-  void* context;
+  uint32_t abi_version;  /* ABI version of this struct; RMR_BACKEND_ABI. */
+  size_t struct_size;    /* Size of this struct as the caller built it. */
+  uint64_t capabilities; /* Capabilities the backend offers. */
+  void* context;         /* Context passed to every callback. */
+  /* Starts a plan on the viewport. */
   rmr_status (*begin)(void* context, rmr_rect viewport);
+  /* Draws one draw of the plan. */
   rmr_status (*draw)(void* context, const rmr_draw* draw);
-  rmr_status (*end)(void* context);
+  rmr_status (*end)(void* context); /* Finishes the plan. */
+  /* Abandons the plan after a failure or cancellation. */
   void (*abort)(void* context);
 } rmr_backend;
 
+/* Returns true when the caller wants the running render cancelled. */
 typedef bool (*rmr_cancel_fn)(void* context);
 
 /* Checks ABI and ALL required capabilities before touching the backend.
