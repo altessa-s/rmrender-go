@@ -12,13 +12,16 @@
 
 #include "rmr_progress.h"
 
+/* The marks of the pages of a PDF, with the callbacks that borrow and release
+ * them. */
 typedef struct {
   /* Borrow page i's marks into *marks until release(context, i); fills
    * error on failure. Pages are acquired in order, one at a time. */
   rmr_status (*acquire)(void* context, size_t page, const rmr_plan** marks,
                         rmr_error* error);
+  /* Releases the marks that were borrowed for page `page`. */
   void (*release)(void* context, size_t page);
-  void* context;
+  void* context; /* Context passed to both callbacks. */
   /* Shared document progress; plan release also happens on drawing failure. */
   rmr_progress* progress;
 } rmr_pdf_marks;
@@ -32,6 +35,7 @@ static inline rmr_status rmr_pdf_marks_acquire(const rmr_pdf_marks* marks,
     *out = pages[i].marks;
     return RMR_OK;
   }
+
   *out = nullptr;
   return marks->acquire(marks->context, i, out, error);
 }

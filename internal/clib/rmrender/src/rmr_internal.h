@@ -11,14 +11,16 @@
 #include <stdlib.h>
 #include <string.h>
 
+/* A render plan: its draws, background marker, bounds and memory size. */
 struct rmr_plan {
-  rmr_draw* draws;
-  rmr_element* elements;
-  uint8_t* masks;
-  rmr_path_view* erasers;
-  size_t count, bytes;
+  rmr_draw* draws;        /* The draws of the plan. */
+  rmr_element* elements;  /* The path elements that draws point to. */
+  uint8_t* masks;         /* The mask bytes that draws point to. */
+  rmr_path_view* erasers; /* The eraser paths that draws point to. */
+  size_t count, bytes;    /* Number of draws and memory used in bytes. */
+  /* The viewport the plan was built for and the bounds of its draws. */
   rmr_rect viewport, bounds;
-  uint64_t caps;
+  uint64_t caps; /* Capabilities a backend needs to execute the plan. */
   /* Leading draws that are the page's template, drawn under everything else;
    * 0 when the plan was not composed over one. */
   size_t background;
@@ -31,6 +33,7 @@ rmr_status rmr_grain_validate(const rmr_grain_point* points, size_t count,
 /* Checks box against the grain mask size ceilings and allocates out. */
 rmr_status rmr_mask_layout(rmr_rect box, rmr_limits limits, rmr_mask* out,
                            rmr_error* error);
+/* A compiled template expression. */
 struct rmr_expression;
 
 /* Accounted owned heap bytes for the compiled expression. */

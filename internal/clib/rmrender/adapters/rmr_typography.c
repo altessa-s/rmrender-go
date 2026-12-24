@@ -14,6 +14,7 @@ static rmr_status fail(rmr_error* e, rmr_status status, const char* message) {
     *e = (rmr_error){.code = status};
     snprintf(e->message, sizeof e->message, "%s", message);
   }
+
   return status;
 }
 
@@ -38,10 +39,12 @@ static bool cyrillic(uint32_t c) {
   return in(c, 0x400, 0x52f) || in(c, 0x370, 0x3ff) || in(c, 0x1f00, 0x1fff);
 }
 
+/* Computes the metrics of a paragraph format for the given text. */
 rmr_status rmr_lines_type_metrics(const rm_paragraph_format* format,
                                   rm_str text, const rmr_limits* given,
                                   rmr_type_metrics* out, rmr_error* error) {
   rmr_limits limits = given ? *given : rmr_limits_default();
+
   if (!out || (!text.bytes && text.length))
     return fail(error, RMR_ERR_INVALID_ARGUMENT, "missing text or output");
   if (text.length > limits.maximum_elements)
@@ -55,13 +58,16 @@ rmr_status rmr_lines_type_metrics(const rm_paragraph_format* format,
       {55, 63, 67, 74, 98, 63},
       {43, 50, 53, 58, 77, 49}};
   static const double sizes[4] = {32, 64, 46, 36}, before[4] = {0, 64, 32, 16};
+
   if (level < 0 || level > 3) level = 0;
 
   int dominant = 0;
   bool first_cyrillic = false;
   double height = heights[level][0];
+
   for (size_t i = 0; i < text.length;) {
     uint32_t c;
+
     if (!rmr_utf8_scalar(text.bytes, text.length, &i, &c))
       return fail(error, RMR_ERR_INVALID_ARGUMENT, "invalid text UTF-8");
 
@@ -76,11 +82,13 @@ rmr_status rmr_lines_type_metrics(const rm_paragraph_format* format,
                      ? 1
                      : 0;
     height = fmax(height, heights[level][script]);
+
     if (script == 5) script = 1;
     if (script > dominant) dominant = script;
   }
 
   double delta = height - heights[level][0], boost = 0;
+
   if (delta > 0) {
     boost = (dominant == 4 ? .48 : dominant == 2 ? .875 : .768) * delta;
     static const double measured[4][5] = {{0, 4.61, 0, 0, 14.36},
@@ -89,6 +97,7 @@ rmr_status rmr_lines_type_metrics(const rm_paragraph_format* format,
                                           {0, 0, 8.45, 11.70, 0}};
     rm_paragraph_style style =
         format ? rm_paragraph_format_style(format) : RM_PARA_BASIC;
+
     if ((level || style == RM_PARA_BASIC || style == RM_PARA_PLAIN) &&
         measured[level][dominant] != 0)
       boost = measured[level][dominant];

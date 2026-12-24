@@ -10,112 +10,134 @@
 #include "export.h"
 #define RMRENDER_VERSION_MAJOR 1
 #define RMRENDER_VERSION_MINOR 6
-#define RMRENDER_VERSION_PATCH 3
+#define RMRENDER_VERSION_PATCH 4
+/* The number of PDF points in one tablet unit. */
 constexpr double RMR_POINTS_PER_UNIT = 0.317180616;
 
+/* The status every rmrender call returns. */
 typedef enum rmr_status : uint32_t {
-  RMR_OK,
+  RMR_OK, /* The call succeeded. */
+  /* An argument was null, out of range or malformed. */
   RMR_ERR_INVALID_ARGUMENT,
-  RMR_ERR_OUT_OF_MEMORY,
-  RMR_ERR_LIMIT,
-  RMR_ERR_UNSUPPORTED,
-  RMR_ERR_BACKEND,
-  RMR_ERR_CANCELLED
+  RMR_ERR_OUT_OF_MEMORY, /* An allocation failed. */
+  RMR_ERR_LIMIT,         /* The input or output exceeded a limit. */
+  RMR_ERR_UNSUPPORTED,   /* The backend lacks a capability the input needs. */
+  RMR_ERR_BACKEND,       /* The backend failed. */
+  RMR_ERR_CANCELLED      /* The caller cancelled the call. */
 } rmr_status;
 
+/* Error details: the status code, the item index and a message. */
 typedef struct {
-  rmr_status code;
-  size_t index;
-  char message[192];
+  rmr_status code;   /* The status the call returned. */
+  size_t index;      /* Index of the item that failed, when there is one. */
+  char message[192]; /* Human-readable message. */
 } rmr_error;
 
+/* A point. */
 typedef struct {
-  double x, y;
+  double x, y; /* Horizontal and vertical coordinates. */
 } rmr_point;
 
+/* A rectangle by its origin and size. */
 typedef struct {
-  double x, y, width, height;
+  double x, y, width, height; /* Origin and size. */
 } rmr_rect;
 
+/* An affine transform: the matrix a, b, c, d and the translation tx, ty. */
 typedef struct {
-  double a, b, c, d, tx, ty;
+  double a, b, c, d, tx, ty; /* The matrix entries and the translation. */
 } rmr_transform;
 
+/* A color in floating-point channels, with alpha. */
 typedef struct {
-  double red, green, blue, alpha;
+  double red, green, blue, alpha; /* Color channels and alpha, each in 0..1. */
 } rmr_color;
 
+/* The end cap of a stroke. */
 typedef enum rmr_cap : uint32_t {
-  RMR_CAP_ROUND,
-  RMR_CAP_SQUARE,
-  RMR_CAP_BUTT
+  RMR_CAP_ROUND,  /* Rounded end. */
+  RMR_CAP_SQUARE, /* Squared end that extends past the point. */
+  RMR_CAP_BUTT    /* Flat end at the point. */
 } rmr_cap;
 
+/* The join between segments of a stroke. */
 typedef enum rmr_join : uint32_t {
-  RMR_JOIN_ROUND,
-  RMR_JOIN_BEVEL,
-  RMR_JOIN_MITER
+  RMR_JOIN_ROUND, /* Rounded join. */
+  RMR_JOIN_BEVEL, /* Beveled join. */
+  RMR_JOIN_MITER  /* Pointed join, cut at the miter limit. */
 } rmr_join;
 
+/* The way a draw blends with what lies beneath it. */
 typedef enum rmr_blend : uint32_t {
-  RMR_BLEND_NORMAL,
-  RMR_BLEND_DARKEN,
-  RMR_BLEND_MULTIPLY
+  RMR_BLEND_NORMAL,  /* Source over the page. */
+  RMR_BLEND_DARKEN,  /* The darker of source and page. */
+  RMR_BLEND_MULTIPLY /* Source multiplied with the page. */
 } rmr_blend;
 
+/* The kind of a path element. */
 typedef enum rmr_element_kind : uint32_t {
-  RMR_MOVE,
-  RMR_LINE,
-  RMR_CURVE,
-  RMR_CLOSE
+  RMR_MOVE,  /* Start a new subpath at end. */
+  RMR_LINE,  /* Straight line to end. */
+  RMR_CURVE, /* Cubic curve to end with two control points. */
+  RMR_CLOSE  /* Close the subpath. */
 } rmr_element_kind;
 
+/* One element of a path: its kind and the points that belong to it. */
 typedef struct {
-  rmr_element_kind kind;
+  rmr_element_kind kind; /* What the element does. */
+  /* The end point and the two control points of a curve. */
   rmr_point end, control1, control2;
 } rmr_element;
 
+/* A borrowed path made of elements. */
 typedef struct {
-  const rmr_element* elements;
-  size_t count;
+  const rmr_element* elements; /* The elements. */
+  size_t count;                /* Number of elements. */
 } rmr_path_view;
 
+/* A path whose elements the caller owns and frees. */
 typedef struct {
-  rmr_element* elements;
-  size_t count;
+  rmr_element* elements; /* The elements. */
+  size_t count;          /* Number of elements. */
 } rmr_path;
 
 /* Width is already calibrated, in page units; coordinates are .rm coordinates
  * (x from page centre, y down). Outline does NOT apply pressure or raw-width
  * scaling. */
 typedef struct {
-  rmr_point position;
-  double width;
+  rmr_point position; /* Centre of the sample. */
+  double width;       /* Calibrated width of the stroke at the sample. */
 } rmr_sample;
 
+/* The size limits a call enforces on its input and output. */
 typedef struct {
+  /* The most points, path elements, draws and plan bytes allowed. */
   size_t maximum_points, maximum_elements, maximum_draws, maximum_plan_bytes;
+  /* The most bytes a bitmap and a PDF may take. */
   size_t maximum_bitmap_bytes, maximum_pdf_bytes;
-  uint32_t maximum_bitmap_side;
+  uint32_t maximum_bitmap_side; /* The longest side of a bitmap in pixels. */
+  /* The largest absolute coordinate and the largest width accepted. */
   double maximum_coordinate, maximum_width;
 } rmr_limits;
 
+/* How a draw paints its shape. */
 typedef enum rmr_draw_mode : uint32_t {
-  RMR_FILL,
-  RMR_STROKE,
-  RMR_IMAGE,
-  RMR_FILL_STROKE,
-  RMR_TEXT,
-  RMR_PDF
+  RMR_FILL,        /* Fill the path. */
+  RMR_STROKE,      /* Stroke the path. */
+  RMR_IMAGE,       /* Draw an image clipped to the path. */
+  RMR_FILL_STROKE, /* Fill and stroke the path in one operation. */
+  RMR_TEXT,        /* Draw a line of text. */
+  RMR_PDF          /* Draw a page of a PDF. */
 } rmr_draw_mode;
 
 /* Optional one-bit image mask: MSB first, row zero at top, 0 paints, 1 is
  * paper. A zero-initialized view disables masking. Nonempty masks are supported
  * only for RMR_FILL, clipped to its path, and deep-copied into the plan. */
 typedef struct {
-  const uint8_t* bytes;
+  const uint8_t* bytes; /* The mask bits. */
+  /* Size of the mask in pixels and row stride in bytes. */
   size_t width, height, stride;
-  rmr_rect box;
+  rmr_rect box; /* The page area the mask covers. */
 } rmr_mask_view;
 
 /* Encoded PNG/JPEG, copied into the plan. Transform maps top-down normalized
@@ -124,9 +146,9 @@ typedef struct {
  * carry masks, erasers or groups. Decoder and decoded-size limits belong to
  * the backend; plan byte limits bound the encoded data. */
 typedef struct {
-  const uint8_t* bytes;
-  size_t size;
-  rmr_transform transform;
+  const uint8_t* bytes;    /* The encoded image bytes. */
+  size_t size;             /* Length of the encoded image in bytes. */
+  rmr_transform transform; /* Maps image coordinates to page coordinates. */
 } rmr_image_view;
 
 /* One UTF-8 Helvetica line, font fallback/shaping supplied by the platform.
@@ -135,43 +157,47 @@ typedef struct {
  * Bounds come from the same text provider used by the drawing backend. No path,
  * mask, image, erasers or group on TEXT. Color/blend apply normally. */
 typedef struct {
-  const char* utf8;
-  size_t size;
-  double font_size;
-  rmr_point origin;
-  rmr_rect bounds;
+  const char* utf8; /* The text in UTF-8. */
+  size_t size;      /* Length of the text in bytes. */
+  double font_size; /* Font size in page units. */
+  rmr_point origin; /* The origin of the baseline. */
+  rmr_rect bounds;  /* The bounds of the text relative to the origin. */
 } rmr_text_view;
 
+/* One draw of a plan: its shape, mode, colors, blend and optional mask. */
 typedef struct {
-  rmr_path_view path;
-  rmr_draw_mode mode;
-  rmr_color color;
-  rmr_blend blend;
-  double line_width;
-  rmr_cap cap;
-  rmr_join join;
-  rmr_mask_view mask;
+  rmr_path_view path; /* The shape of the draw. */
+  rmr_draw_mode mode; /* How the shape is painted. */
+  rmr_color color;    /* The paint color. */
+  rmr_blend blend;    /* How the draw blends with the page. */
+  double line_width;  /* Stroke width in page units. */
+  rmr_cap cap;        /* Cap at the ends of stroked lines. */
+  rmr_join join;      /* Join between stroked segments. */
+  rmr_mask_view mask; /* Optional mask that cuts holes in the paint. */
   /* Subtract these nonzero-filled contours in order before painting. Stroke
    * mode first becomes its native stroked outline; mask applies afterward.
    * Plans own deep copies. Eraser references count toward maximum_elements. */
   const rmr_path_view* erasers;
-  size_t eraser_count;
+  size_t eraser_count; /* Number of erasers. */
   /* Contiguous equal nonzero tokens form one isolated transparency group.
    * A different token (including zero) ends the group. Members must have
    * color.alpha=1 and blend=NORMAL; group style is identical within a run.
    * Tokens have no relationship across runs. Zero means ordinary drawing. */
   uint64_t group;
-  double group_alpha;
-  rmr_blend group_blend;
+  double group_alpha; /* Alpha of the transparency group the draw belongs to. */
+  rmr_blend group_blend; /* Blend mode of that group. */
+  /* The image of an RMR_IMAGE draw, or the PDF of an RMR_PDF draw. */
   rmr_image_view image;
   /* FILL_STROKE uses color for fill, stroke_color for outline, each with
    * its own alpha, in one native operation. No masks/erasers/groups on this
    * mode. Native MITER uses miter_limit (default 10); rmr_outline uses limit 2.
    */
   rmr_color stroke_color;
-  rmr_text_view text;
+  rmr_text_view text; /* The text of an RMR_TEXT draw. */
   /* RMR_PDF: image.bytes contains an entire PDF, image.transform maps a
-   * normalized top-down media box to page space. pdf_page is zero-based.
+   * normalized top-down visible box to page space. Use CropBox intersected
+   * with MediaBox, falling back to MediaBox for a missing or empty crop.
+   * pdf_page is zero-based.
    * Path clips the source; no masks/erasers/groups. Source rotation is
    * honored. PDF input is copied, native decoding is backend-owned. */
   size_t pdf_page;
@@ -179,11 +205,13 @@ typedef struct {
   double miter_limit;
 } rmr_draw;
 
+/* A render plan: the draws to execute in order. */
 typedef struct rmr_plan rmr_plan;
 
+/* A byte buffer that the caller frees. */
 typedef struct {
-  uint8_t* bytes;
-  size_t size;
+  uint8_t* bytes; /* The bytes. */
+  size_t size;    /* Length in bytes. */
 } rmr_buffer;
 
 /* One render call owns its context. Immutable plans may be shared between
@@ -260,14 +288,15 @@ RMR_API rmr_point rmr_transform_point(rmr_transform transform, rmr_point point);
  * Width/height are output units (PDF points, or pixels for a bitmap).
  * No native handles; constructing this value allocates nothing. */
 typedef struct {
-  double width, height;
-  rmr_transform transform;
+  double width, height;    /* Width and height in points. */
+  rmr_transform transform; /* Maps page units to the sheet's points. */
 } rmr_sheet;
 
+/* A paper size that sheets and PDF pages are laid out for. */
 typedef enum rmr_paper : uint32_t {
-  RMR_PAPER_A4,
-  RMR_PAPER_LETTER,
-  RMR_PAPER_TABLET
+  RMR_PAPER_A4,     /* ISO A4 portrait. */
+  RMR_PAPER_LETTER, /* US Letter portrait. */
+  RMR_PAPER_TABLET  /* The tablet's own canvas. */
 } rmr_paper;
 
 /* A4/Letter turn with a landscape canvas; TABLET uses POINTS_PER_UNIT. */

@@ -54,13 +54,16 @@ func (o *owner) hold(free func()) {
 // waits as long as it takes. The caller gives the object back with release.
 func (o *owner) acquire(ctx context.Context, closed string) error {
 	o.init()
+
 	if o.isClosed() {
 		return errInvalid(closed)
 	}
+
 	var done <-chan struct{}
 	if ctx != nil {
 		done = ctx.Done()
 	}
+
 	select {
 	case o.turn <- struct{}{}:
 	default:
@@ -72,14 +75,18 @@ func (o *owner) acquire(ctx context.Context, closed string) error {
 			return cancelled(ctx)
 		}
 	}
+
 	o.mu.Lock()
 	if o.closed || o.free == nil {
 		o.mu.Unlock()
 		<-o.turn
+
 		return errInvalid(closed)
 	}
+
 	o.busy = true
 	o.mu.Unlock()
+
 	return nil
 }
 
@@ -88,14 +95,17 @@ func (o *owner) acquire(ctx context.Context, closed string) error {
 func (o *owner) release() {
 	o.mu.Lock()
 	o.busy = false
+
 	var free func()
 	if o.closed {
 		free, o.free = o.free, nil
 	}
 	o.mu.Unlock()
+
 	if free != nil {
 		free()
 	}
+
 	<-o.turn
 }
 
@@ -108,13 +118,16 @@ func (o *owner) close() {
 		o.mu.Unlock()
 		return
 	}
+
 	o.closed = true
 	close(o.gone)
+
 	var free func()
 	if !o.busy {
 		free, o.free = o.free, nil
 	}
 	o.mu.Unlock()
+
 	if free != nil {
 		free()
 	}
@@ -124,6 +137,7 @@ func (o *owner) close() {
 func (o *owner) isClosed() bool {
 	o.mu.Lock()
 	defer o.mu.Unlock()
+
 	return o.closed
 }
 

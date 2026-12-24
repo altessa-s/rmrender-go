@@ -29,11 +29,12 @@ static inline double rmr_unreadable_size(rmr_rect page) {
  * high at size: the box around it, in page coordinates, and the text's
  * baseline origin. */
 typedef struct {
-  rmr_rect box;
-  rmr_point origin;
-  double size;
+  rmr_rect box;     /* The box the marker is placed in. */
+  rmr_point origin; /* The origin of the marker text. */
+  double size;      /* The font size of the marker text. */
 } rmr_unreadable_layout;
 
+/* Places the unreadable-text marker on a page for a given size and margin. */
 static inline rmr_unreadable_layout rmr_unreadable_place(
     rmr_rect page, double size, double width, double ascent, double descent) {
   double x = page.x + page.width / 2, y = page.y + page.height / 2;

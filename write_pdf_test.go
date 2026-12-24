@@ -28,11 +28,14 @@ type recorder struct {
 	failed                        bool
 }
 
+// Write records p and counts the writes that follow a failure.
 func (r *recorder) Write(p []byte) (int, error) {
 	if r.failed {
 		r.afterFailure++
 	}
+
 	r.writes++
+
 	r.largest = max(r.largest, len(p))
 	if r.failAt != 0 && r.writes >= r.failAt {
 		r.failed = true
@@ -40,8 +43,10 @@ func (r *recorder) Write(p []byte) (int, error) {
 			n, _ := r.Buffer.Write(p[:len(p)-1])
 			return n, nil
 		}
+
 		return 0, r.fail
 	}
+
 	return r.Buffer.Write(p)
 }
 
@@ -57,6 +62,7 @@ func blankVolatile(pdf []byte) []byte {
 			}
 		}
 	}
+
 	return b
 }
 
@@ -64,17 +70,23 @@ func blankVolatile(pdf []byte) []byte {
 // stream is comments of random text, which deflate cannot shrink much.
 func largePDF(size int) []byte {
 	random := rand.New(rand.NewPCG(1, 2))
+
 	content := make([]byte, 0, size+80)
 	for len(content) < size {
 		content = append(content, '%')
 		for range 79 {
 			content = append(content, byte('!'+random.IntN('~'-'!'+1)))
 		}
+
 		content = append(content, '\n')
 	}
+
 	var b bytes.Buffer
+
 	offsets := make([]int, 5)
+
 	b.WriteString("%PDF-1.7\n")
+
 	objects := []string{
 		"<< /Type /Catalog /Pages 2 0 R >>",
 		"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
@@ -84,19 +96,24 @@ func largePDF(size int) []byte {
 		offsets[i+1] = b.Len()
 		fmt.Fprintf(&b, "%d 0 obj\n%s\nendobj\n", i+1, o)
 	}
+
 	offsets[4] = b.Len()
 	fmt.Fprintf(&b, "4 0 obj\n<< /Length %d >>\nstream\n", len(content))
 	b.Write(content)
 	b.WriteString("\nendstream\nendobj\n")
 	xref := b.Len()
 	b.WriteString("xref\n0 5\n0000000000 65535 f \n")
+
 	for _, o := range offsets[1:] {
 		fmt.Fprintf(&b, "%010d 00000 n \n", o)
 	}
+
 	fmt.Fprintf(&b, "trailer\n<< /Size 5 /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n", xref)
+
 	return b.Bytes()
 }
 
+// modes lists each PDF mode with the name the tests report it by.
 var modes = []struct {
 	mode rmrender.PDFMode
 	name string
@@ -107,24 +124,31 @@ var modes = []struct {
 // at most rmrender.OutputPiece bytes; it answers the writer.
 func wantSameExport(t *testing.T, d *rmrender.Document, mode rmrender.PDFMode, o *rmrender.Options) *recorder {
 	t.Helper()
+
 	want, wantReport, err := d.PDF(context.Background(), mode, o)
 	if err != nil {
 		t.Fatal(err)
 	}
+
 	var r recorder
+
 	report, err := d.WritePDF(context.Background(), &r, mode, o)
 	if err != nil {
 		t.Fatal(err)
 	}
+
 	if !bytes.Equal(blankVolatile(r.Bytes()), blankVolatile(want)) {
 		t.Fatalf("written %d bytes, not the %d of the PDF", r.Len(), len(want))
 	}
+
 	if report != wantReport {
 		t.Fatalf("report %+v, want %+v", report, wantReport)
 	}
+
 	if r.writes == 0 || r.largest > rmrender.OutputPiece {
 		t.Fatalf("%d writes, the largest %d bytes", r.writes, r.largest)
 	}
+
 	return &r
 }
 
@@ -133,11 +157,14 @@ func wantSameExport(t *testing.T, d *rmrender.Document, mode rmrender.PDFMode, o
 func TestWritePDF(t *testing.T) {
 	o := withFonts(t, rmrender.Options{})
 	nb := openDocument(t, notebook(t, "P Lines medium", loadPage(t, strokesPage), loadPage(t, typedPage), loadPage(t, highlightedPage)))
+
 	source, err := rmrender.PagePDF(context.Background(), loadPage(t, linesPage), o)
 	if err != nil {
 		t.Fatal(err)
 	}
+
 	small := openDocument(t, imported(t, source, loadPage(t, strokesPage)))
+
 	large := openDocument(t, imported(t, largePDF(9<<20), loadPage(t, strokesPage)))
 	for _, m := range modes {
 		t.Run(m.name, func(t *testing.T) {
@@ -150,13 +177,18 @@ func TestWritePDF(t *testing.T) {
 			}
 		})
 	}
+
 	o.MaximumPages = 2
+
 	var r recorder
+
 	report, err := nb.WritePDF(context.Background(), &r, rmrender.PDFFresh, o)
 	if err != nil {
 		t.Fatal(err)
 	}
+
 	wantPDF(t, r.Bytes(), 2)
+
 	if report.DocumentPages != 3 || report.RenderedPages != 2 {
 		t.Fatalf("report %+v", report)
 	}
@@ -168,10 +200,12 @@ func TestWritePDF(t *testing.T) {
 func TestWritePDFWriterFails(t *testing.T) {
 	o := withFonts(t, rmrender.Options{})
 	d := openDocument(t, imported(t, largePDF(9<<20), loadPage(t, strokesPage)))
+
 	whole, _, err := d.PDF(context.Background(), rmrender.PDFPreserving, o)
 	if err != nil {
 		t.Fatal(err)
 	}
+
 	full := errors.New("disk full")
 	for _, r := range []*recorder{
 		{failAt: 1, fail: full},
@@ -180,13 +214,16 @@ func TestWritePDFWriterFails(t *testing.T) {
 	} {
 		_, err := d.WritePDF(context.Background(), r, rmrender.PDFPreserving, o)
 		wantStatus(t, err, rmrender.StatusBackend)
+
 		var e *rmrender.Error
 		if !errors.As(err, &e) || e.Message != "PDF output write failed" {
 			t.Fatalf("got %v", err)
 		}
+
 		if r.short && !errors.Is(err, io.ErrShortWrite) || !r.short && !errors.Is(err, full) {
 			t.Fatalf("got %v, not caused by the writer", err)
 		}
+
 		if r.afterFailure != 0 || !bytes.HasPrefix(whole, r.Bytes()) {
 			t.Fatalf("%d writes after the failure; %d bytes taken", r.afterFailure, r.Len())
 		}
@@ -196,17 +233,21 @@ func TestWritePDFWriterFails(t *testing.T) {
 // A writer's panic comes back out of WritePDF, once C has returned.
 func TestWritePDFWriterPanics(t *testing.T) {
 	d := openDocument(t, notebook(t, "", loadPage(t, strokesPage)))
+
 	defer func() {
 		if p := recover(); p != "writer panicked" {
 			t.Fatalf("recovered %v", p)
 		}
 	}()
+
 	_, _ = d.WritePDF(context.Background(), panicker{}, rmrender.PDFFresh, withFonts(t, rmrender.Options{}))
 	t.Fatal("WritePDF returned")
 }
 
+// panicker is a writer whose Write panics.
 type panicker struct{}
 
+// Write panics.
 func (panicker) Write([]byte) (int, error) { panic("writer panicked") }
 
 // A context that has ended, an unknown mode, a negative page cap, a nil
@@ -216,23 +257,30 @@ func TestWritePDFRefusals(t *testing.T) {
 	d := openDocument(t, notebook(t, "", loadPage(t, strokesPage)))
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
+
 	var r recorder
+
 	_, err := d.WritePDF(ctx, &r, rmrender.PDFFresh, o)
 	wantStatus(t, err, rmrender.StatusCancelled)
+
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("got %v, not caused by the context", err)
 	}
+
 	_, err = d.WritePDF(context.Background(), &r, 9, o)
 	wantStatus(t, err, rmrender.StatusInvalidArgument)
 	_, err = d.WritePDF(context.Background(), &r, rmrender.PDFFresh, &rmrender.Options{Fonts: o.Fonts, MaximumPages: -1})
 	wantStatus(t, err, rmrender.StatusInvalidArgument)
 	_, err = d.WritePDF(context.Background(), nil, rmrender.PDFFresh, o)
 	wantStatus(t, err, rmrender.StatusInvalidArgument)
+
 	if err := d.Close(); err != nil {
 		t.Fatal(err)
 	}
+
 	_, err = d.WritePDF(context.Background(), &r, rmrender.PDFFresh, o)
 	wantStatus(t, err, rmrender.StatusInvalidArgument)
+
 	if r.writes != 0 {
 		t.Fatalf("%d writes", r.writes)
 	}
@@ -243,17 +291,21 @@ func TestWritePDFRefusals(t *testing.T) {
 func TestWritePDFLimit(t *testing.T) {
 	o := withFonts(t, rmrender.Options{})
 	d := openDocument(t, notebook(t, "", loadPage(t, strokesPage), loadPage(t, linesPage)))
+
 	whole, _, err := d.PDF(context.Background(), rmrender.PDFFresh, o)
 	if err != nil {
 		t.Fatal(err)
 	}
+
 	limits := rmrender.DefaultLimits()
 	limits.MaximumPDFBytes = len(whole)
 	o.Limits = &limits
+
 	var r recorder
 	if _, err := d.WritePDF(context.Background(), &r, rmrender.PDFFresh, o); err != nil {
 		t.Fatal(err)
 	}
+
 	limits.MaximumPDFBytes--
 	_, err = d.WritePDF(context.Background(), &recorder{}, rmrender.PDFFresh, o)
 	wantStatus(t, err, rmrender.StatusLimit)
@@ -263,10 +315,12 @@ func TestWritePDFLimit(t *testing.T) {
 // order, copied out of C's memory.
 func TestOutputPieces(t *testing.T) {
 	data := bytes.Repeat([]byte("0123456789abcdef"), (2*rmrender.OutputPiece+12345)/16)
+
 	var r recorder
 	if err := rmrender.WriteOutput(&r, data); err != nil {
 		t.Fatal(err)
 	}
+
 	if !bytes.Equal(r.Bytes(), data) || r.writes != 3 || r.largest != rmrender.OutputPiece {
 		t.Fatalf("%d writes, the largest %d bytes", r.writes, r.largest)
 	}

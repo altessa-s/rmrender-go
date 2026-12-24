@@ -20,20 +20,27 @@ func grainPDFs(t *testing.T, grain rmrender.PDFGrain) (page, document []byte) {
 	t.Helper()
 	data := loadPage(t, grainPage)
 	o := withFonts(t, rmrender.Options{PDFGrain: grain})
+
 	page, err := rmrender.PagePDF(context.Background(), data, o)
 	if err != nil {
 		t.Fatalf("grain %d: %v", grain, err)
 	}
+
 	wantPDF(t, page, 1)
 	d := openDocument(t, notebook(t, "", data))
+
 	document, _, err = d.PDF(context.Background(), rmrender.PDFFresh, o)
 	if err != nil {
 		t.Fatalf("grain %d: %v", grain, err)
 	}
+
 	wantPDF(t, document, 1)
+
 	return page, document
 }
 
+// TestUnknownPDFGrain pins that a PDFGrain outside the defined range is refused with
+// StatusInvalidArgument for a page and for a document.
 func TestUnknownPDFGrain(t *testing.T) {
 	data := loadPage(t, grainPage)
 	for _, grain := range []rmrender.PDFGrain{-1, rmrender.PDFGrainGroup + 1} {

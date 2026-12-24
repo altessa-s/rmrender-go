@@ -8,6 +8,7 @@
 
 #include "output.h"
 
+/* The marks of one page: its bands, highlights and owned strings. */
 typedef struct rmr_page_marks rmr_page_marks;
 
 /* Borrowed view, valid only while marks is alive. Null marks returns null. */
@@ -17,10 +18,11 @@ RMR_API const rmm_marked_page* rmr_page_marks_view(const rmr_page_marks* marks);
  * no-op. */
 RMR_API void rmr_page_marks_free(rmr_page_marks* marks);
 
+/* A sheet of mark pictures: the page bitmap and the boxes of its blocks. */
 typedef struct {
-  rmr_bitmap bitmap;
-  const rmm_mark_strip* strips;
-  size_t count;
+  rmr_bitmap bitmap;            /* The page bitmap the strips were cut from. */
+  const rmm_mark_strip* strips; /* The strips of marked text. */
+  size_t count;                 /* Number of strips. */
 } rmr_mark_sheet;
 
 /* Frees bitmap and strips and zeroes sheet; a null pointer is a no-op. */

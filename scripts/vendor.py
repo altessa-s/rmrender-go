@@ -142,15 +142,15 @@ COMPILED = [
 ]
 
 # Sources rmrender-lib's CMake compiles with _GNU_SOURCE: the Cairo text
-# component, including the calibration it shares with the Apple backend,
-# which the define leaves as it is.
+# component, including the calibration and page text code it shares with
+# the Apple backend, which the define leaves as it is.
 GNU_SOURCE = {
     "rmrender/backends/common/rmr_font_calibration.c",
+    "rmrender/backends/common/rmr_page_text_common.c",
     "rmrender/backends/linux/rmr_emoji_pdf.c",
     "rmrender/backends/linux/rmr_fonts.c",
     "rmrender/backends/linux/rmr_hvar.c",
     "rmrender/backends/linux/rmr_layout.c",
-    "rmrender/backends/linux/rmr_page_text.c",
 }
 
 # The rmdoc-lib files that include miniz, each by exactly one line.
@@ -159,7 +159,7 @@ MINIZ_USERS = ["src/rmd_miniz.c", "src/rmd_miniz.h"]
 # Fonts go to package fonts; these suffixes are the font resources.
 FONT_SUFFIXES = (".ttf", "-OFL.txt", "-SOURCE.md")
 
-LIBRARY_PREFIXES = ("rm_", "rmd_", "rmm_", "rmr_")
+LIBRARY_PREFIXES = ("rm_", "rmi_", "rmd_", "rmm_", "rmr_")
 PREFIX = "rmrgo_"
 
 

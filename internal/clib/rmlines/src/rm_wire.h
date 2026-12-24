@@ -16,10 +16,15 @@
 /* The parser and editor use the same tag and block numbers when walking the
  * page. */
 enum rm_tag_type {
+  /* Tag type of an identifier. */
   RM_TAG_ID = 0xF,
+  /* Tag type of a length-prefixed body. */
   RM_TAG_LENGTH4 = 0xC,
+  /* Tag type of an eight-byte value. */
   RM_TAG_BYTE8 = 0x8,
+  /* Tag type of a four-byte value. */
   RM_TAG_BYTE4 = 0x4,
+  /* Tag type of a one-byte value. */
   RM_TAG_BYTE1 = 0x1,
 };
 
@@ -80,8 +85,11 @@ void rmi_error_set(rm_error* out_error, rm_status status, int version,
  * notebook is parsed page by page in a loop, and a copy would be a per-page
  * allocation for nothing. */
 typedef struct rm_reader {
+  /* The bytes being read. */
   const uint8_t* data;
+  /* Number of bytes in data. */
   size_t size;
+  /* Current read position. */
   size_t offset;
 } rm_reader;
 
@@ -106,8 +114,11 @@ bool rm_fits_within(const rm_reader* reader, size_t length, size_t limit,
 /* Move the position to `position`. RM_ERR_UNEXPECTED_EOF when it lies past
  * the reader's own end. */
 [[nodiscard]] rm_status rm_read_seek(rm_reader* reader, size_t position);
+/* Read one byte. */
 [[nodiscard]] rm_status rm_read_u8(rm_reader* reader, uint8_t* out);
+/* Read a little-endian 16-bit integer. */
 [[nodiscard]] rm_status rm_read_u16(rm_reader* reader, uint16_t* out);
+/* Read a little-endian 32-bit integer. */
 [[nodiscard]] rm_status rm_read_u32(rm_reader* reader, uint32_t* out);
 
 /* Four little-endian bytes, as the float32 they are the bit pattern of. */
@@ -127,12 +138,19 @@ bool rm_fits_within(const rm_reader* reader, size_t length, size_t limit,
 /* The envelope every top-level block comes in: the payload's length, an
  * unknown byte, the two versions and the type. */
 typedef struct rm_block_header {
+  /* Offset of the block's header. */
   size_t start;
+  /* Offset of the payload. */
   size_t body;
+  /* Offset just past the payload. */
   size_t end;
+  /* The header's unknown byte. */
   uint8_t unknown;
+  /* The oldest version that can read the block. */
   uint8_t min_version;
+  /* The version that wrote the block. */
   uint8_t current_version;
+  /* The block type. */
   uint8_t type;
 } rm_block_header;
 
@@ -212,12 +230,17 @@ bool rm_match_tag(rm_reader* reader, uint32_t index, uint8_t type);
  * identifier, its neighbours in the parent's list, and the count of what was
  * deleted here. The deleted count is the last four bytes it reads. */
 typedef struct rm_item_preamble {
+  /* The node the item belongs to. */
   rm_crdt_id parent;
+  /* The item's own id. */
   rm_crdt_id id;
+  /* Ids of the neighbours the item sits between. */
   rm_crdt_id left, right;
+  /* Number of records deleted here. */
   uint32_t deleted;
 } rm_item_preamble;
 
+/* Parse the envelope every scene item starts with. */
 [[nodiscard]] rm_status rm_parse_item_preamble(rm_reader* reader,
                                                rm_item_preamble* out);
 
@@ -231,16 +254,22 @@ typedef rm_crdt_id rm_wid;
 /* A nested length is filled in after the body has been written. Offsets
  * survive a buffer reallocation. */
 typedef struct rm_subblock_mark {
+  /* Offset of the length field to fill in. */
   size_t length_offset;
+  /* Offset where the body begins. */
   size_t body_start;
 } rm_subblock_mark;
 
+/* Return the largest block payload the writer may emit. */
 size_t rmi_block_limit(void);
 #ifdef RMLINES_TESTING
+/* Set the block payload limit for tests. */
 void rm_test_block_limit(size_t limit);
 #endif
+/* Return the number of bytes a varuint takes. */
 size_t rmi_varuint_size(uint64_t value);
 
+/* Append a 16-bit integer, little-endian. */
 void rm_write_u16(rm_buf* buf, uint16_t value);
 
 /* Four bytes, little-endian. */
@@ -267,7 +296,9 @@ void rm_write_bare_id(rm_buf* buf, rm_wid value);
 /* A string as the format spells one: the length in bytes, the encoding
  * marker, then the bytes. */
 void rm_write_string(rm_buf* buf, const char* text);
+/* Begin a tagged subblock and remember where its length goes. */
 rm_subblock_mark rm_buf_begin_subblock(rm_buf* buf, uint32_t index);
+/* Fill in the length of a subblock begun earlier. */
 void rm_buf_end_subblock(rm_buf* buf, rm_subblock_mark mark);
 
 /* A tagged subblock: the tag, the length of what follows, and the bytes. */
@@ -281,8 +312,10 @@ void rm_write_block(rm_buf* buf, uint32_t index, const uint8_t* body,
  * the stamp would be the field easiest to leave at the wrong id. */
 void rm_write_stamped_u8(rm_buf* buf, uint32_t index, rm_wid stamp,
                          uint8_t value);
+/* Append a last-writer-wins float32 field. */
 void rm_write_stamped_f32(rm_buf* buf, uint32_t index, rm_wid stamp,
                           float value);
+/* Append a last-writer-wins subblock field. */
 void rm_write_stamped_block(rm_buf* buf, uint32_t index, rm_wid stamp,
                             const uint8_t* body, size_t length);
 

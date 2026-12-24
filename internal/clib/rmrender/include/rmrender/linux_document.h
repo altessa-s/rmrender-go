@@ -77,12 +77,14 @@
     const rmr_limits* limits, const rmr_pdf_options* options,
     rmr_cancel_fn cancel, void* context, rmr_buffer* out,
     rmr_document_report* report, rmr_error* error);
+/* Renders a document over its source PDF with options. */
 [[nodiscard]] RMR_API rmr_status rmr_linux_document_pdf_preserving_with_options(
     const rmr_archive_document* document, const rmr_page_resources* resources,
     const rmr_linux_fonts* fonts, rmr_paper paper, size_t maximum_pages,
     const rmr_limits* limits, const rmr_pdf_options* options,
     rmr_cancel_fn cancel, void* context, rmr_buffer* out,
     rmr_document_report* report, rmr_error* error);
+/* Renders a document as a recomposed PDF with options. */
 [[nodiscard]] RMR_API rmr_status rmr_linux_document_pdf_recomposed_with_options(
     const rmr_archive_document* document, const rmr_page_resources* resources,
     const rmr_linux_fonts* fonts, rmr_paper paper, size_t maximum_pages,
@@ -107,12 +109,14 @@
     const rmr_limits* limits, const rmr_pdf_options* options,
     rmr_cancel_fn cancel, void* context, const rmr_output* output,
     rmr_document_report* report, rmr_error* error);
+/* Renders a document over its source PDF and streams it to an output. */
 [[nodiscard]] RMR_API rmr_status rmr_linux_document_pdf_preserving_to_output(
     const rmr_archive_document* document, const rmr_page_resources* resources,
     const rmr_linux_fonts* fonts, rmr_paper paper, size_t maximum_pages,
     const rmr_limits* limits, const rmr_pdf_options* options,
     rmr_cancel_fn cancel, void* context, const rmr_output* output,
     rmr_document_report* report, rmr_error* error);
+/* Renders a document as a recomposed PDF and streams it to an output. */
 [[nodiscard]] RMR_API rmr_status rmr_linux_document_pdf_recomposed_to_output(
     const rmr_archive_document* document, const rmr_page_resources* resources,
     const rmr_linux_fonts* fonts, rmr_paper paper, size_t maximum_pages,

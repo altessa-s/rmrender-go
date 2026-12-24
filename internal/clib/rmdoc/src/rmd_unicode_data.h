@@ -3,7 +3,7 @@
  * found in the LICENSE file. */
 
 /* Unicode 16.0.0 tables generated into rmd_unicode_data.c by
- * scripts/generate-unicode.py. */
+ * tools/generate_unicode.py. */
 
 #ifndef RMD_UNICODE_DATA_H
 #define RMD_UNICODE_DATA_H

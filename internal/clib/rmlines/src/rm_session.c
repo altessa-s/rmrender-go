@@ -17,17 +17,23 @@
  * this one that redo returns to. A new edit made after an undo replaces
  * everything past `current`, so there is never more than one `next`. */
 typedef struct rm_edit_revision {
+  /* The bytes of this revision, owned by it. */
   uint8_t* bytes;
+  /* How many bytes `bytes` holds. */
   size_t size;
+  /* The revision this one was made from, or null for the first. */
   struct rm_edit_revision* prev;
+  /* The revision redo returns to, or null at the end of the line. */
   struct rm_edit_revision* next;
 } rm_edit_revision;
 
 /* The session owns every revision in the line, before and after `current`. */
 struct rm_edit_session {
+  /* The revision whose bytes the session shows now. */
   rm_edit_revision* current;
 };
 
+/* Clear the caller's error before an edit starts; null is allowed. */
 static void reset_error(rm_error* error) {
   if (error != nullptr) *error = (rm_error){0};
 }
@@ -49,17 +55,21 @@ static rm_status verify_bytes_complete(const uint8_t* bytes, size_t size,
                                        rm_error* error) {
   rm_page* page = nullptr;
   rm_status status = rm_parse_page(bytes, size, &page, error);
+
   if (status != RM_OK) {
     rm_page_free(page);
     return status;
   }
+
   size_t skipped = page != nullptr ? page->skipped_blocks : 0;
   rm_page_free(page);
+
   if (skipped > 0) {
     rmi_error_set(error, incomplete_status, 0, (long)skipped,
                   "page has unreadable blocks");
     return incomplete_status;
   }
+
   return RM_OK;
 }
 
@@ -76,6 +86,7 @@ static rm_status commit_candidate(rm_edit_session* session,
       free(cand->bytes);
       cand->bytes = nullptr;
     }
+
     return rm_edit_result(error, RM_ERR_INVALID_ARGUMENT);
   }
 
@@ -90,9 +101,11 @@ static rm_status commit_candidate(rm_edit_session* session,
     reset_error(error);
     return RM_OK;
   }
+
   if (!cand->verified) {
     rm_status status = verify_bytes_complete(cand->bytes, cand->size,
                                              RM_ERR_INCOMPLETE_PAGE, error);
+
     if (status != RM_OK) {
       free(cand->bytes);
       cand->bytes = nullptr;
@@ -101,11 +114,13 @@ static rm_status commit_candidate(rm_edit_session* session,
   }
 
   rm_edit_revision* rev = calloc(1, sizeof(*rev));
+
   if (rev == nullptr) {
     free(cand->bytes);
     cand->bytes = nullptr;
     return rm_edit_result(error, RM_ERR_OUT_OF_MEMORY);
   }
+
   rev->bytes = cand->bytes;
   rev->size = cand->size;
   cand->bytes = nullptr;
@@ -130,6 +145,7 @@ static rm_status finish_edit(rm_edit_session* session, rm_status status,
     cand->bytes = nullptr;
     return status;
   }
+
   return commit_candidate(session, cand, error);
 }
 
@@ -138,6 +154,7 @@ static rm_status finish_edit(rm_edit_session* session, rm_status status,
 rm_status rm_edit_open(const uint8_t* data, size_t size, rm_edit_session** out,
                        rm_error* error) {
   reset_error(error);
+
   if (out != nullptr) *out = nullptr;
   if (out == nullptr || data == nullptr)
     return rm_edit_result(error, RM_ERR_INVALID_ARGUMENT);
@@ -150,13 +167,16 @@ rm_status rm_edit_open(const uint8_t* data, size_t size, rm_edit_session** out,
   rm_edit_session* session = calloc(1, sizeof(*session));
   rm_edit_revision* rev = calloc(1, sizeof(*rev));
   uint8_t* copy = malloc(size > 0 ? size : 1);
+
   if (session == nullptr || rev == nullptr || copy == nullptr) {
     free(copy);
     free(rev);
     free(session);
     return rm_edit_result(error, RM_ERR_OUT_OF_MEMORY);
   }
+
   if (size > 0) memcpy(copy, data, size);
+
   rev->bytes = copy;
   rev->size = size;
   session->current = rev;
@@ -168,8 +188,11 @@ rm_status rm_edit_open(const uint8_t* data, size_t size, rm_edit_session** out,
  * since `current` may sit anywhere in it after an undo. */
 void rm_edit_close(rm_edit_session* session) {
   if (session == nullptr) return;
+
   rm_edit_revision* head = session->current;
+
   while (head != nullptr && head->prev != nullptr) head = head->prev;
+
   free_revisions_forward(head);
   free(session);
 }
@@ -180,9 +203,12 @@ void rm_edit_close(rm_edit_session* session) {
 const uint8_t* rm_edit_bytes(const rm_edit_session* session, size_t* size) {
   if (session == nullptr || session->current == nullptr) {
     if (size != nullptr) *size = 0;
+
     return nullptr;
   }
+
   if (size != nullptr) *size = session->current->size;
+
   return session->current->bytes;
 }
 
@@ -193,9 +219,12 @@ uint8_t* rm_test_edit_bytes_mut(rm_edit_session* session, size_t* size);
 uint8_t* rm_test_edit_bytes_mut(rm_edit_session* session, size_t* size) {
   if (session == nullptr || session->current == nullptr) {
     if (size != nullptr) *size = 0;
+
     return nullptr;
   }
+
   if (size != nullptr) *size = session->current->size;
+
   return session->current->bytes;
 }
 #endif
@@ -207,14 +236,17 @@ bool rm_edit_undo(rm_edit_session* session) {
   if (session == nullptr || session->current == nullptr ||
       session->current->prev == nullptr)
     return false;
+
   session->current = session->current->prev;
   return true;
 }
 
+/* Move forward to the revision undo stepped back from. */
 bool rm_edit_redo(rm_edit_session* session) {
   if (session == nullptr || session->current == nullptr ||
       session->current->next == nullptr)
     return false;
+
   session->current = session->current->next;
   return true;
 }
@@ -226,8 +258,10 @@ bool rm_edit_redo(rm_edit_session* session) {
 rm_status rm_edit_erase(rm_edit_session* session, const rm_item_id* ids,
                         size_t count, rm_error* error) {
   reset_error(error);
+
   if (session == nullptr || session->current == nullptr)
     return rm_edit_result(error, RM_ERR_INVALID_ARGUMENT);
+
   rmi_edit_candidate cand = {};
   rm_status status =
       rmi_edit_erase_bytes(session->current->bytes, session->current->size, ids,
@@ -235,12 +269,15 @@ rm_status rm_edit_erase(rm_edit_session* session, const rm_item_id* ids,
   return finish_edit(session, status, &cand, error);
 }
 
+/* Set a node's display name; see the declaration in editor.h. */
 rm_status rm_edit_set_node_name(rm_edit_session* session, rm_item_id node,
                                 rm_item_id stamp, const char* name,
                                 rm_error* error) {
   reset_error(error);
+
   if (session == nullptr || session->current == nullptr)
     return rm_edit_result(error, RM_ERR_INVALID_ARGUMENT);
+
   rmi_edit_candidate cand = {};
   rm_status status =
       rmi_edit_set_node_name(session->current->bytes, session->current->size,
@@ -248,12 +285,15 @@ rm_status rm_edit_set_node_name(rm_edit_session* session, rm_item_id node,
   return finish_edit(session, status, &cand, error);
 }
 
+/* Set a node's visibility; see the declaration in editor.h. */
 rm_status rm_edit_set_node_visible(rm_edit_session* session, rm_item_id node,
                                    rm_item_id stamp, bool visible,
                                    rm_error* error) {
   reset_error(error);
+
   if (session == nullptr || session->current == nullptr)
     return rm_edit_result(error, RM_ERR_INVALID_ARGUMENT);
+
   rmi_edit_candidate cand = {};
   rm_status status =
       rmi_edit_set_node_visible(session->current->bytes, session->current->size,
@@ -261,13 +301,16 @@ rm_status rm_edit_set_node_visible(rm_edit_session* session, rm_item_id node,
   return finish_edit(session, status, &cand, error);
 }
 
+/* Insert a stroke into a node; see the declaration in editor.h. */
 rm_status rm_edit_insert_stroke(rm_edit_session* session, rm_item_id parent,
                                 rm_item_id id, rm_item_id left,
                                 rm_item_id right, const rm_draft_stroke* stroke,
                                 rm_error* error) {
   reset_error(error);
+
   if (session == nullptr || session->current == nullptr)
     return rm_edit_result(error, RM_ERR_INVALID_ARGUMENT);
+
   rmi_edit_candidate cand = {};
   rm_status status =
       rmi_edit_insert_stroke(session->current->bytes, session->current->size,
@@ -275,12 +318,15 @@ rm_status rm_edit_insert_stroke(rm_edit_session* session, rm_item_id parent,
   return finish_edit(session, status, &cand, error);
 }
 
+/* Replace a range of the root text; see the declaration in editor.h. */
 rm_status rm_edit_replace_text(rm_edit_session* session, size_t start,
                                size_t remove_count, const char* utf8,
                                rm_item_id first_new, rm_error* error) {
   reset_error(error);
+
   if (session == nullptr || session->current == nullptr)
     return rm_edit_result(error, RM_ERR_INVALID_ARGUMENT);
+
   rmi_edit_candidate cand = {};
   rm_status status =
       rmi_edit_replace_text(session->current->bytes, session->current->size,
@@ -293,24 +339,30 @@ rm_status rm_edit_replace_text(rm_edit_session* session, size_t start,
 rm_status rm_edit_layers(const rm_edit_session* session, rm_edit_layer** out,
                          size_t* count, rm_error* error) {
   reset_error(error);
+
   if (out != nullptr) *out = nullptr;
   if (count != nullptr) *count = 0;
+
   if (session == nullptr || session->current == nullptr || out == nullptr ||
       count == nullptr) {
     return rm_edit_result(error, RM_ERR_INVALID_ARGUMENT);
   }
+
   return rmi_edit_layers(session->current->bytes, session->current->size, out,
                          count, error);
 }
 
+/* Release an array returned by rm_edit_layers. */
 void rm_edit_layers_free(rm_edit_layer* layers) { free(layers); }
 
 rm_status rm_edit_add_layer(rm_edit_session* session, size_t position,
                             const char* name, rm_item_id first,
                             rm_error* error) {
   reset_error(error);
+
   if (session == nullptr || session->current == nullptr)
     return rm_edit_result(error, RM_ERR_INVALID_ARGUMENT);
+
   rmi_edit_candidate cand = {};
   rm_status status =
       rmi_edit_add_layer(session->current->bytes, session->current->size,
@@ -318,12 +370,15 @@ rm_status rm_edit_add_layer(rm_edit_session* session, size_t position,
   return finish_edit(session, status, &cand, error);
 }
 
+/* Move a layer; see the declaration in editor.h. */
 rm_status rm_edit_move_layer(rm_edit_session* session, rm_item_id node,
                              size_t position, rm_item_id first,
                              rm_error* error) {
   reset_error(error);
+
   if (session == nullptr || session->current == nullptr)
     return rm_edit_result(error, RM_ERR_INVALID_ARGUMENT);
+
   rmi_edit_candidate cand = {};
   rm_status status =
       rmi_edit_move_layer(session->current->bytes, session->current->size, node,
@@ -331,11 +386,14 @@ rm_status rm_edit_move_layer(rm_edit_session* session, rm_item_id node,
   return finish_edit(session, status, &cand, error);
 }
 
+/* Delete a layer; see the declaration in editor.h. */
 rm_status rm_edit_delete_layer(rm_edit_session* session, rm_item_id node,
                                rm_item_id first, rm_error* error) {
   reset_error(error);
+
   if (session == nullptr || session->current == nullptr)
     return rm_edit_result(error, RM_ERR_INVALID_ARGUMENT);
+
   rmi_edit_candidate cand = {};
   rm_status status =
       rmi_edit_delete_layer(session->current->bytes, session->current->size,
@@ -352,18 +410,22 @@ rm_status rm_edit_transform_stroke(rm_edit_session* session, rm_item_id stroke,
                                    error);
 }
 
+/* Transform several strokes in one revision; see the declaration in editor.h.
+ */
 rm_status rm_edit_transform_strokes(rm_edit_session* session,
                                     const rm_item_id* strokes, size_t count,
                                     rm_item_id first_new,
                                     rm_edit_transform transform,
                                     rm_error* error) {
   reset_error(error);
+
   /* The transform is checked before the empty-selection shortcut, so a
    * singular or non-finite matrix is refused even with nothing to move. */
   if (session == nullptr || session->current == nullptr ||
       !rmi_edit_transform_valid(transform))
     return rm_edit_result(error, RM_ERR_INVALID_ARGUMENT);
   if (count == 0) return RM_OK;
+
   rmi_edit_candidate cand = {};
   rm_status status = rmi_edit_transform_strokes(
       session->current->bytes, session->current->size, strokes, count,
@@ -371,12 +433,15 @@ rm_status rm_edit_transform_strokes(rm_edit_session* session,
   return finish_edit(session, status, &cand, error);
 }
 
+/* Cut a stroke; see the declaration in editor.h. */
 rm_status rm_edit_cut_stroke(rm_edit_session* session, rm_item_id stroke,
                              rm_item_id fresh, size_t first_point,
                              size_t point_count, rm_error* error) {
   reset_error(error);
+
   if (session == nullptr || session->current == nullptr)
     return rm_edit_result(error, RM_ERR_INVALID_ARGUMENT);
+
   rmi_edit_candidate cand = {};
   rm_status status = rmi_edit_cut_stroke(
       session->current->bytes, session->current->size, stroke, fresh,

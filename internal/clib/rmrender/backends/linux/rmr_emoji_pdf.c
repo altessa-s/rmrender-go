@@ -8,18 +8,23 @@
  * This also supports clusters composed of several positioned native outlines.
  */
 typedef struct {
+  /* Index of the first glyph and the number of glyphs of the alias. */
   int first, count;
-  double advance;
+  double advance; /* Advance of the alias in font units. */
 } emoji_alias;
 
+/* An emoji font: its scaled font and the glyph sources it draws from. */
 typedef struct {
+  /* The Cairo scaled font the emoji are drawn with. */
   cairo_scaled_font_t* native;
-  cairo_matrix_t inverse;
-  size_t count;
+  cairo_matrix_t inverse; /* Inverse of the font matrix. */
+  size_t count;           /* Number of glyphs in the glyph table. */
+  /* Aliases for emoji that are drawn as several glyphs. */
   emoji_alias* aliases;
-  cairo_glyph_t* glyphs;
+  cairo_glyph_t* glyphs; /* The glyphs of the aliases. */
 } emoji_font;
 
+/* The key under which the emoji font hangs on a Cairo scaled font. */
 static const cairo_user_data_key_t emoji_key;
 
 /* Returns the emoji_font user data attached to font's face. */
@@ -67,6 +72,7 @@ static cairo_status_t font_render(cairo_scaled_font_t* font,
                                   unsigned long index, cairo_t* cr,
                                   cairo_text_extents_t* extents) {
   emoji_font* data = font_data(font);
+
   if (!index || index > data->count) return CAIRO_STATUS_USER_FONT_ERROR;
 
   emoji_alias alias = data->aliases[index - 1];
@@ -76,6 +82,7 @@ static cairo_status_t font_render(cairo_scaled_font_t* font,
   extents->y_advance = 0;
 
   double left = INFINITY, top = INFINITY, right = -INFINITY, bottom = -INFINITY;
+
   for (unsigned corner = 0; corner < 4; corner++) {
     double x = extents->x_bearing + ((corner & 1) ? extents->width : 0);
     double y = extents->y_bearing + ((corner & 2) ? extents->height : 0);
@@ -85,6 +92,7 @@ static cairo_status_t font_render(cairo_scaled_font_t* font,
     top = fmin(top, y);
     bottom = fmax(bottom, y);
   }
+
   extents->x_bearing = left;
   extents->y_bearing = top;
   extents->width = right - left;
@@ -129,20 +137,25 @@ static rmr_status show_emoji(cairo_t* cr, const char* text, PangoGlyphItem* run,
                              const rmr_limits* limits, size_t* retained) {
   bool rtl = (run->item->analysis.level & 1) != 0;
   PangoGlyphItemIter cluster;
+
   /* Keep Pango's general renderer for uncombined/unsupported sequences.
    * Clusters may contain several outlines plus optional empty glyphs. */
   for (gboolean valid = pango_glyph_item_iter_init_start(&cluster, run, text);
        valid; valid = pango_glyph_item_iter_next_cluster(&cluster)) {
     size_t visible = 0;
+
     for (int g = cluster.start_glyph; g != cluster.end_glyph;
          g += rtl ? -1 : 1) {
       PangoGlyph glyph = run->glyphs->glyphs[g].glyph;
+
       if (glyph != PANGO_GLYPH_EMPTY) {
         if (!glyph || glyph >= PANGO_GLYPH_UNKNOWN_FLAG) visible = SIZE_MAX;
         if (visible == SIZE_MAX) break;
+
         visible++;
       }
     }
+
     if (!visible || visible == SIZE_MAX) {
       pango_cairo_show_glyph_item(cr, text, run);
       return RMR_OK;
@@ -150,28 +163,36 @@ static rmr_status show_emoji(cairo_t* cr, const char* text, PangoGlyphItem* run,
   }
 
   size_t count = (size_t)run->glyphs->num_glyphs;
+
   if (!count) return RMR_OK;
+
   size_t per_glyph = sizeof(emoji_alias) + 2 * sizeof(cairo_glyph_t);
+
   if (count > limits->maximum_elements ||
       count > (SIZE_MAX - sizeof(emoji_font)) / per_glyph)
     return RMR_ERR_LIMIT;
+
   size_t owned = sizeof(emoji_font) +
                  count * (sizeof(emoji_alias) + sizeof(cairo_glyph_t));
   size_t available = limits->maximum_plan_bytes - *retained;
+
   if (owned > available || count * sizeof(cairo_glyph_t) > available - owned)
     return RMR_ERR_LIMIT;
 
   emoji_font* data = calloc(1, sizeof *data);
   cairo_glyph_t* positions = calloc(count, sizeof *positions);
+
   if (data) {
     data->aliases = calloc(count, sizeof *data->aliases);
     data->glyphs = calloc(count, sizeof *data->glyphs);
   }
+
   if (!data || !positions || !data->aliases || !data->glyphs) {
     if (data) {
       free(data->aliases);
       free(data->glyphs);
     }
+
     free(data);
     free(positions);
     return RMR_ERR_OUT_OF_MEMORY;
@@ -189,8 +210,10 @@ static rmr_status show_emoji(cairo_t* cr, const char* text, PangoGlyphItem* run,
    * the font matrix and its inverse preserves outlines and real advances. */
   (void)pango_glyph_item_iter_init_start(&cluster, run, text);
   double advance = 0;
+
   for (int g = cluster.start_glyph; g != cluster.end_glyph; g += rtl ? -1 : 1)
     advance += (double)run->glyphs->glyphs[g].geometry.width / PANGO_SCALE;
+
   if (advance > 0 && matrix.xx > 0) {
     double scale = 2 * advance / matrix.xx;
     matrix.xx *= scale;
@@ -199,6 +222,7 @@ static rmr_status show_emoji(cairo_t* cr, const char* text, PangoGlyphItem* run,
 
   data->native = cairo_scaled_font_reference(source);
   data->inverse = matrix;
+
   if (cairo_matrix_invert(&data->inverse) != CAIRO_STATUS_SUCCESS) {
     font_free(data);
     cairo_font_options_destroy(options);
@@ -209,6 +233,7 @@ static rmr_status show_emoji(cairo_t* cr, const char* text, PangoGlyphItem* run,
   cairo_font_face_t* face = cairo_user_font_face_create();
   cairo_status_t cs =
       cairo_font_face_set_user_data(face, &emoji_key, data, font_free);
+
   if (cs != CAIRO_STATUS_SUCCESS) {
     font_free(data);
     cairo_font_face_destroy(face);
@@ -217,6 +242,7 @@ static rmr_status show_emoji(cairo_t* cr, const char* text, PangoGlyphItem* run,
     return cs == CAIRO_STATUS_NO_MEMORY ? RMR_ERR_OUT_OF_MEMORY
                                         : RMR_ERR_BACKEND;
   }
+
   *retained += owned;
   cairo_user_font_face_set_init_func(face, font_init);
   cairo_user_font_face_set_render_glyph_func(face, font_render);
@@ -225,6 +251,7 @@ static rmr_status show_emoji(cairo_t* cr, const char* text, PangoGlyphItem* run,
   double x, y;
   cairo_get_current_point(cr, &x, &y);
   double pen = x;
+
   for (size_t g = 0; g < count; g++) {
     PangoGlyphGeometry geometry = run->glyphs->glyphs[g].geometry;
     positions[g] =
@@ -237,6 +264,7 @@ static rmr_status show_emoji(cairo_t* cr, const char* text, PangoGlyphItem* run,
   cairo_set_font_face(cr, face);
   cairo_set_font_matrix(cr, &matrix);
   cairo_set_font_options(cr, options);
+
   for (gboolean valid = pango_glyph_item_iter_init_start(&cluster, run, text);
        valid; valid = pango_glyph_item_iter_next_cluster(&cluster)) {
     int low = rtl ? cluster.end_glyph + 1 : cluster.start_glyph;
@@ -244,13 +272,17 @@ static rmr_status show_emoji(cairo_t* cr, const char* text, PangoGlyphItem* run,
     cairo_glyph_t output = positions[low];
     double width = 0;
     int written = 0;
+
     for (int g = low; g < high; g++) {
       width += (double)run->glyphs->glyphs[g].geometry.width / PANGO_SCALE;
+
       if (run->glyphs->glyphs[g].glyph == PANGO_GLYPH_EMPTY) continue;
+
       data->glyphs[low + written++] =
           (cairo_glyph_t){run->glyphs->glyphs[g].glyph,
                           positions[g].x - output.x, positions[g].y - output.y};
     }
+
     data->aliases[data->count++] = (emoji_alias){low, written, width};
     output.index = (unsigned long)data->count;
     size_t start = (size_t)cluster.start_index,
@@ -270,10 +302,13 @@ static rmr_status show_emoji(cairo_t* cr, const char* text, PangoGlyphItem* run,
                                         : RMR_ERR_BACKEND;
 }
 
+/* Shows a Pango line on a Cairo context, drawing emoji as PDF content. */
 rmr_status rmr_pango_show_line(cairo_t* cr, PangoLayoutLine* line,
                                const rmr_limits* limits, size_t* retained) {
   bool emoji = false;
+
   for (GSList* it = line->runs; it; it = it->next) emoji |= is_emoji(it->data);
+
   if (!emoji) {
     pango_cairo_show_layout_line(cr, line);
     return RMR_OK;
@@ -287,13 +322,18 @@ rmr_status rmr_pango_show_line(cairo_t* cr, PangoLayoutLine* line,
     PangoGlyphItem* run = it->data;
     x += (double)run->start_x_offset / PANGO_SCALE;
     cairo_move_to(cr, x, y - (double)run->y_offset / PANGO_SCALE);
+
     if (is_emoji(run)) {
       rmr_status status = show_emoji(cr, text, run, limits, retained);
+
       if (status != RMR_OK) return status;
+
     } else
+
       pango_cairo_show_glyph_item(cr, text, run);
     x += (double)pango_glyph_string_get_width(run->glyphs) / PANGO_SCALE +
          (double)run->end_x_offset / PANGO_SCALE;
   }
+
   return RMR_OK;
 }

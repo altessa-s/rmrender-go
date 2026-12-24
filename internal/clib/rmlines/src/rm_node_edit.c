@@ -18,11 +18,17 @@
  * `sub_end` are carried over untouched. When `found` is false the node has no
  * such register and `replace_begin == replace_end` is where a new one goes. */
 typedef struct node_field_loc {
+  /* Whether the register was found. */
   bool found;
+  /* Offset where the replaced stamp and value begin. */
   size_t replace_begin;
+  /* Offset where the replaced stamp and value end. */
   size_t replace_end;
+  /* Offset of the register's own four-byte length. */
   size_t sub_len_at;
+  /* Offset of the end of the register. */
   size_t sub_end;
+  /* The stamp currently on the register. */
   rm_crdt_id stamp;
 } node_field_loc;
 
@@ -34,6 +40,7 @@ static rm_status inspect_register(rm_reader sub, uint32_t field,
   /* A register this code cannot read is skipped rather than refused: it is
    * not counted as a value and is left in the block as it is. */
   rm_crdt_id candidate = RM_CRDT_NONE;
+
   if (!rm_match_tag(&sub, 1, RM_TAG_ID) ||
       rm_read_bare_crdt(&sub, &candidate) != RM_OK) {
     return RM_OK;
@@ -41,22 +48,31 @@ static rm_status inspect_register(rm_reader sub, uint32_t field,
 
   uint32_t val_tag;
   uint8_t val_type;
+
   if (rm_read_tag(&sub, &val_tag, &val_type) != RM_OK || val_tag != 2)
     return RM_OK;
+
   /* Visibility (field 3) is a single byte; the name is a string. */
   uint8_t expected_type = field == 3 ? RM_TAG_BYTE1 : RM_TAG_LENGTH4;
+
   if (val_type != expected_type) return RM_OK;
 
   if (val_type == RM_TAG_BYTE1) {
     if (rmi_skip_tagged_value(&sub, val_type, nullptr) != RM_OK) return RM_OK;
+
   } else {
     rm_reader str_sub = {0};
+
     if (rm_read_subblock(&sub, &str_sub) != RM_OK) return RM_OK;
+
     rm_arena* arena = rm_arena_create();
+
     if (arena == nullptr) return RM_ERR_OUT_OF_MEMORY;
+
     rm_str ignored = {0};
     rm_status sstatus = rm_read_string(&str_sub, str_sub.size, arena, &ignored);
     rm_arena_destroy(arena);
+
     if (sstatus == RM_ERR_OUT_OF_MEMORY) return RM_ERR_OUT_OF_MEMORY;
     if (sstatus != RM_OK) return RM_OK;
   }
@@ -75,6 +91,7 @@ static rm_status inspect_register(rm_reader sub, uint32_t field,
     loc->replace_end = sub.offset;
     loc->sub_end = sub.size;
   }
+
   return RM_OK;
 }
 
@@ -87,6 +104,7 @@ static rm_status node_field(rm_reader r, rm_item_id node, rm_item_id stamp,
                             uint32_t field, node_field_loc* out) {
   *out = (node_field_loc){0};
   rm_crdt_id id;
+
   if (rm_read_crdt(&r, 1, &id) != RM_OK) return RM_ERR_UNVERIFIED;
   if (!rm_crdt_equal(id, rm_crdt_of(node))) return RM_ERR_ITEMS_NOT_FOUND;
 
@@ -100,16 +118,22 @@ static rm_status node_field(rm_reader r, rm_item_id node, rm_item_id stamp,
     size_t start = r.offset;
     uint32_t index;
     uint8_t type;
+
     if (rm_read_tag(&r, &index, &type) != RM_OK) break;
+
     if (index == field && type == RM_TAG_LENGTH4) {
       size_t len_at = r.offset;
       rm_reader sub;
+
       if (rm_read_subblock(&r, &sub) != RM_OK) break;
+
       RM_TRY(inspect_register(sub, field, stamp, out, len_at));
     } else {
       if (rmi_skip_tagged_value(&r, type, nullptr) != RM_OK) break;
     }
+
     end_valid = r.offset;
+
     if (!have_insert && index > field) {
       insert_at = start;
       have_insert = true;
@@ -123,6 +147,7 @@ static rm_status node_field(rm_reader r, rm_item_id node, rm_item_id stamp,
     out->replace_begin = pos;
     out->replace_end = pos;
   }
+
   return RM_OK;
 }
 
@@ -142,7 +167,9 @@ static rm_status set_node(const uint8_t* data, size_t size, rm_item_id node,
     return rm_edit_result(error, RM_ERR_INVALID_ARGUMENT);
   if (size < RM_HEADER_LENGTH)
     return rm_edit_result(error, RM_ERR_UNEXPECTED_EOF);
+
   rm_status buf_st = rmi_buf_status(inner_bytes);
+
   if (buf_st != RM_OK) return rm_edit_result(error, buf_st);
 
   /* The stamp is an ID of its own: reusing one the page already holds would
@@ -158,12 +185,15 @@ static rm_status set_node(const uint8_t* data, size_t size, rm_item_id node,
   while (rm_reader_remaining(&r) >= 8) {
     rm_block_header b;
     rm_status status = rm_read_block_header(&r, &b);
+
     if (status != RM_OK) return rm_edit_result(error, status);
+
     if (b.type == RM_BLOCK_TREE_NODE) {
       rm_reader body = r;
       body.size = b.end;
       node_field_loc loc;
       status = node_field(body, node, stamp, field, &loc);
+
       /* Several blocks may describe the node. Write into the one holding the
        * newest value, so the new register replaces the value readers show;
        * with no value anywhere, the first block of the node takes it. */
@@ -175,6 +205,7 @@ static rm_status set_node(const uint8_t* data, size_t size, rm_item_id node,
           target = b;
           winning = loc;
         }
+
       } else if (status != RM_ERR_ITEMS_NOT_FOUND) {
         return rm_edit_result(error, status);
       }
@@ -182,7 +213,9 @@ static rm_status set_node(const uint8_t* data, size_t size, rm_item_id node,
 
     r.offset = b.end;
   }
+
   if (!have_target) return rm_edit_result(error, RM_ERR_ITEMS_NOT_FOUND);
+
   /* A node whose block survives can still have been taken out of the tree;
    * such a node is refused as not found. */
   RM_TRY(rmi_scene_check_location(data, size, node, (rm_item_id){0},
@@ -190,20 +223,25 @@ static rm_status set_node(const uint8_t* data, size_t size, rm_item_id node,
 
   size_t limit = rmi_block_limit();
   rm_buf spliced = {0};
+
   if (winning.found) {
     /* Replace the stamp and value in place. Both the register's length and
      * the block's length change with them, and both must still fit in the
      * four bytes that hold them. */
     size_t tail_len = winning.sub_end - winning.replace_end;
+
     if (inner_bytes->count > limit - (limit < tail_len ? limit : tail_len) ||
         tail_len > limit)
       return rm_edit_result(error, RM_ERR_TOO_MANY_TO_NUMBER);
+
     uint32_t new_sub_len = (uint32_t)(inner_bytes->count + tail_len);
 
     size_t old_inner = winning.replace_end - winning.replace_begin;
     size_t kept = target.end - target.body - old_inner;
+
     if (kept > limit || inner_bytes->count > limit - kept)
       return rm_edit_result(error, RM_ERR_TOO_MANY_TO_NUMBER);
+
     /* Page up to the block, new block length, the block up to the register's
      * length, new register length, new value, then everything after the old
      * value: the register's unread tail and the rest of the page. */
@@ -228,27 +266,34 @@ static rm_status set_node(const uint8_t* data, size_t size, rm_item_id node,
     size_t field_start = spliced.count;
     rm_write_block(&spliced, field, inner_bytes->bytes, inner_bytes->count);
     rm_status s_st = rmi_buf_status(&spliced);
+
     if (s_st != RM_OK) {
       rm_buf_free(&spliced);
       return rm_edit_result(error, s_st);
     }
+
     size_t added = spliced.count - field_start;
+
     if (kept > limit || added > limit - kept) {
       rm_buf_free(&spliced);
       return rm_edit_result(error, RM_ERR_TOO_MANY_TO_NUMBER);
     }
+
     rm_write_u32_at(&spliced, len_at, (uint32_t)(kept + added));
     rm_buf_append(&spliced, data + winning.replace_begin,
                   size - winning.replace_begin);
   }
 
   rm_status s_err = rmi_buf_status(&spliced);
+
   if (s_err != RM_OK) {
     rm_buf_free(&spliced);
     return rm_edit_result(error, s_err);
   }
+
   size_t out_size = 0;
   uint8_t* bytes = rm_buf_take(&spliced, &out_size);
+
   if (!bytes) return rm_edit_result(error, RM_ERR_OUT_OF_MEMORY);
 
   /* Verify the requested LWW value actually took effect on the candidate. */
@@ -262,6 +307,7 @@ static rm_status set_node(const uint8_t* data, size_t size, rm_item_id node,
             (!expect_name ||
              (actual_name != nullptr && strcmp(actual_name, expect_name) == 0));
   free(actual_name);
+
   if (!ok) {
     free(bytes);
     return rm_edit_result(
@@ -281,8 +327,11 @@ rm_status rmi_edit_set_node_name(const uint8_t* data, size_t size,
                                  const char* name, rmi_edit_candidate* out,
                                  rm_error* error) {
   if (!name) return rm_edit_result(error, RM_ERR_INVALID_ARGUMENT);
+
   char* repaired = rmi_utf8_repair_alloc(name);
+
   if (!repaired) return rm_edit_result(error, RM_ERR_OUT_OF_MEMORY);
+
   rm_buf inner = {0};
   rm_write_id(&inner, 1, rm_crdt_of(stamp));
   rm_subblock_mark sv = rm_buf_begin_subblock(&inner, 2);
@@ -295,6 +344,7 @@ rm_status rmi_edit_set_node_name(const uint8_t* data, size_t size,
   return status;
 }
 
+/* Set the visibility of a node. */
 rm_status rmi_edit_set_node_visible(const uint8_t* data, size_t size,
                                     rm_item_id node, rm_item_id stamp,
                                     bool visible, rmi_edit_candidate* out,

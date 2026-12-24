@@ -26,6 +26,7 @@ typedef struct rmr_apple_fonts rmr_apple_fonts;
 /* Releases fonts and its native descriptors; a null pointer is a no-op. */
 RMR_API void rmr_apple_fonts_free(rmr_apple_fonts* fonts);
 
+/* A text layout produced by the Apple backend. */
 typedef struct rmr_apple_layout rmr_apple_layout;
 
 /* Snapshot text and build immutable paragraph/line geometry with CoreText.

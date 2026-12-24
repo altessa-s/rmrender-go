@@ -9,17 +9,56 @@ linters:
   enable:
     - errorlint
     - gocritic
+    - godoclint
+    - lll
     - misspell
     - revive
+    - whitespace
+    - wsl_v5
   settings:
     gocritic:
       disabled-checks:
         # Fires on the code cgo generates for a C call, not on the source.
         - dupSubExpr
+    godoclint:
+      default: none
+      enable:
+        - require-doc
+        - start-with-name
+      options:
+        require-doc:
+          ignore-exported: false
+          ignore-unexported: false
+        start-with-name:
+          include-unexported: true
+    lll:
+      line-length: 156
   exclusions:
     presets:
       - std-error-handling
+    paths:
+      # Vendored C sources are checked byte for byte by the digest tests.
+      - internal/clib
+      - build
 
 formatters:
   enable:
+    - gci
     - gofmt
+  settings:
+    gci:
+      sections:
+        - standard
+        - default
+        - prefix(google.golang.org)
+        - prefix(golang.org)
+        - prefix(github.com/altessa-s/go-atlas-core)
+        - prefix(github.com/altessa-s/go-atlas-net)
+        - prefix(github.com/altessa-s/rmrender-go)
+        - prefix(github.com/altessa-s)
+        - blank
+        - alias
+  exclusions:
+    paths:
+      - internal/clib
+      - build

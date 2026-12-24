@@ -12,23 +12,38 @@
 #include <stdlib.h>
 #include <string.h>
 
+/* A node of the balanced tree that detects duplicate entry names. */
 typedef struct rmd_name_node {
+  /* The subtrees with smaller and larger keys. */
   struct rmd_name_node *left, *right;
+  /* The normalized code points of the name. */
   uint32_t* key;
+  /* Number of code points in key. */
   size_t length;
+  /* Height of the subtree, for balancing. */
   int height;
 } rmd_name_node;
 
+/* Where an entry sits in the archive bytes. */
 typedef struct {
+  /* Offset of the payload, then the start of the local header and the end of
+   * the entry's data. */
   size_t payload, start, end;
 } rmd_location;
 
+/* The state of an open archive reader. */
 struct rmd_reader {
+  /* The archive bytes, borrowed or mapped. */
   rmd_bytes data;
+  /* The limits the reader was opened with. */
   rmd_limits limits;
+  /* The parsed directory entries. */
   rmd_entry* entries;
+  /* Where each entry's data sits in the bytes. */
   rmd_location* locations;
+  /* Number of entries. */
   size_t count;
+  /* True when data is a file mapping that close must unmap. */
   bool mapped;
 };
 
@@ -45,9 +60,12 @@ void* rmd_calloc(size_t n, size_t size);
 void* rmd_realloc(void* p, size_t n);
 
 #ifdef RMDOC_TESTING
-/* Testing hook: makes the count-th allocation after this call fail;
- * SIZE_MAX (the default) disables injected failures. */
+/* Lets count more allocations succeed and fails the one after them, once,
+ * for tests; SIZE_MAX disarms the hook. */
 void rmd_test_fail_after(size_t count);
+
+/* True once an allocation armed by rmd_test_fail_after has been failed. */
+bool rmd_test_did_fail(void);
 #endif
 
 /* Fills *e (if not NULL) with code, the exceeded value/limit and a
@@ -101,6 +119,7 @@ static inline void rmd_clear_stream_error(void) {
 #endif
 }
 
+/* The OS error code of the last failed stream call, or zero if none. */
 static inline uint32_t rmd_stream_error(void) {
 #ifdef _WIN32
   unsigned long code = 0;
@@ -111,6 +130,7 @@ static inline uint32_t rmd_stream_error(void) {
 #endif
 }
 
+/* Fills e as RMD_ERR_IO with os_code and message and returns RMD_ERR_IO. */
 rmd_status rmd_io_fail(rmd_error* e, uint32_t os_code, const char* message);
 
 /* Opens path (UTF-8, even on Windows) for binary reading or, if write,

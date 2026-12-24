@@ -51,6 +51,7 @@ rmr_linux_pdf(const rmr_plan* const* plans, size_t count, double scale,
     const rmr_limits* limits, const rmr_pdf_options* options,
     rmr_cancel_fn cancel, void* cancel_context, rmr_buffer* out,
     rmr_error* error);
+/* Renders plans to a PDF on sheets, with PDF options. */
 [[nodiscard]] RMR_API rmr_status rmr_linux_pdf_sheets_with_options(
     const rmr_plan* const* plans, const rmr_sheet* sheets, size_t count,
     const rmr_limits* limits, const rmr_pdf_options* options,

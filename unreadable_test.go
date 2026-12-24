@@ -25,10 +25,12 @@ var newerPage = []byte("reMarkable .lines file, version=9          ")
 func wantUnreadable(t testing.TB, err error, status rmrender.Status) {
 	t.Helper()
 	wantStatus(t, err, status)
+
 	var page *rmrender.UnreadablePageError
 	if !errors.As(err, &page) || page.Page != 1 || page.ID != "p2" {
 		t.Fatalf("got %v, want page 1 (p2) unreadable", err)
 	}
+
 	var e *rmrender.Error
 	if errors.As(err, &e); e.Index != 1 {
 		t.Fatalf("got index %d, want 1", e.Index)
@@ -41,6 +43,7 @@ func TestUnreadableStrict(t *testing.T) {
 	ctx := context.Background()
 	strokes := loadPage(t, strokesPage)
 	d := openDocument(t, notebook(t, "P Grid small", strokes, junkPage, strokes))
+
 	o := withFonts(t, rmrender.Options{})
 	for _, mode := range []rmrender.PDFMode{rmrender.PDFFresh, rmrender.PDFPreserving, rmrender.PDFRecomposed} {
 		_, _, err := d.PDF(ctx, mode, o)
@@ -48,6 +51,7 @@ func TestUnreadableStrict(t *testing.T) {
 		_, err = d.WritePDF(ctx, &bytes.Buffer{}, mode, o)
 		wantUnreadable(t, err, rmrender.StatusBackend)
 	}
+
 	_, _, err := d.SVG(ctx, o)
 	wantUnreadable(t, err, rmrender.StatusBackend)
 	_, err = d.PageImage(ctx, 1, 0.25, o)
@@ -57,18 +61,23 @@ func TestUnreadableStrict(t *testing.T) {
 	_, err = d.PageMarks(1, o)
 	wantUnreadable(t, err, rmrender.StatusBackend)
 	wantUnreadable(t, d.CheckPage(1), rmrender.StatusBackend)
+
 	if !errors.Is(d.CheckPage(1), rmrender.ErrBackend) {
 		t.Fatal("an unreadable page is not a backend failure")
 	}
+
 	for _, i := range []int{0, 2} {
 		if err := d.CheckPage(i); err != nil {
 			t.Fatalf("page %d: %v", i, err)
 		}
+
 		if _, err := d.PageImage(ctx, i, 0.25, o); err != nil {
 			t.Fatalf("page %d: %v", i, err)
 		}
 	}
+
 	first := *o
+
 	first.MaximumPages = 1
 	if _, _, err := d.PDF(ctx, rmrender.PDFFresh, &first); err != nil {
 		t.Fatalf("a page not reached failed the PDF: %v", err)
@@ -87,10 +96,12 @@ func TestUnreadableStrict(t *testing.T) {
 // A missing .rm file is a page nobody wrote on, never an unreadable one.
 func TestMissingPageIsBlank(t *testing.T) {
 	strokes := loadPage(t, strokesPage)
+
 	d := openDocument(t, notebook(t, "P Grid small", strokes, nil))
 	if err := d.CheckPage(1); err != nil {
 		t.Fatal(err)
 	}
+
 	_, report, err := d.PDF(context.Background(), rmrender.PDFFresh, withFonts(t, rmrender.Options{}))
 	if err != nil || report.UnreadablePages != 0 {
 		t.Fatalf("report %+v, %v", report, err)
@@ -104,35 +115,44 @@ func TestUnreadableBlank(t *testing.T) {
 	d := openDocument(t, notebook(t, "P Grid small", strokes, junkPage, strokes))
 	without := openDocument(t, notebook(t, "P Grid small", strokes, nil, strokes))
 	o := withFonts(t, rmrender.Options{Unreadable: rmrender.UnreadableBlank})
+
 	got, err := d.PageImage(ctx, 1, 0.25, o)
 	if err != nil {
 		t.Fatal(err)
 	}
+
 	want, err := without.PageImage(ctx, 1, 0.25, o)
 	if err != nil {
 		t.Fatal(err)
 	}
+
 	if !bytes.Equal(got.Pix, want.Pix) || inked(got) == 0 {
 		t.Fatal("the unreadable page is not the blank page on its template")
 	}
+
 	for _, mode := range []rmrender.PDFMode{rmrender.PDFFresh, rmrender.PDFPreserving, rmrender.PDFRecomposed} {
 		pdf, report, err := d.PDF(ctx, mode, o)
 		if err != nil {
 			t.Fatal(err)
 		}
+
 		wantPDF(t, pdf, 3)
+
 		if report.UnreadablePages != 1 || report.RenderedPages != 3 {
 			t.Fatalf("report %+v", report)
 		}
+
 		report, err = d.WritePDF(ctx, &bytes.Buffer{}, mode, o)
 		if err != nil || report.UnreadablePages != 1 {
 			t.Fatalf("report %+v, %v", report, err)
 		}
 	}
+
 	svg, report, err := d.SVG(ctx, o)
 	if err != nil || len(svg) != 3 || report.UnreadablePages != 1 {
 		t.Fatalf("%d pages, report %+v, %v", len(svg), report, err)
 	}
+
 	if _, err := d.PageMarks(1, o); err != nil {
 		t.Fatal(err)
 	}
@@ -151,12 +171,14 @@ func greys(img *image.RGBA) (box, text, outside int) {
 			case c.A == 0xff && c.R == c.G && c.G == c.B && c.R >= 56 && c.R <= 72:
 				text++
 			}
+
 			middle := x > b.Dx()/4 && x < b.Dx()*3/4 && y > b.Dy()/4 && y < b.Dy()*3/4
 			if c.A != 0 && !middle {
 				outside++
 			}
 		}
 	}
+
 	return box, text, outside
 }
 
@@ -167,27 +189,34 @@ func TestUnreadablePlaceholder(t *testing.T) {
 	strokes := loadPage(t, strokesPage)
 	d := openDocument(t, notebook(t, "P Grid small", strokes, junkPage, strokes))
 	o := withFonts(t, rmrender.Options{Unreadable: rmrender.UnreadablePlaceholder})
+
 	img, err := d.PageImage(ctx, 1, 0.5, o)
 	if err != nil {
 		t.Fatal(err)
 	}
+
 	if box, text, outside := greys(img); box < 1000 || text < 100 || outside != 0 {
 		t.Fatalf("label: %d box pixels, %d text pixels, %d pixels outside the middle", box, text, outside)
 	}
+
 	for _, mode := range []rmrender.PDFMode{rmrender.PDFFresh, rmrender.PDFPreserving, rmrender.PDFRecomposed} {
 		pdf, report, err := d.PDF(ctx, mode, o)
 		if err != nil {
 			t.Fatal(err)
 		}
+
 		wantPDF(t, pdf, 3)
+
 		if report.UnreadablePages != 1 || !bytes.Contains(pdf, []byte("NotoSans")) {
 			t.Fatalf("report %+v; label face embedded: %v", report, bytes.Contains(pdf, []byte("NotoSans")))
 		}
 	}
+
 	page, err := d.PageSVG(ctx, 1, o)
 	if err != nil || !bytes.Contains(page, []byte("#404040")) {
 		t.Fatalf("SVG page without the label: %v", err)
 	}
+
 	svg, report, err := d.SVG(ctx, o)
 	if err != nil || report.UnreadablePages != 1 || !bytes.Equal(svg[1], page) {
 		t.Fatalf("SVG pages: report %+v, %v", report, err)
@@ -204,33 +233,42 @@ func TestUnreadablePlaceholder(t *testing.T) {
 func TestUnreadableOverImportedPDF(t *testing.T) {
 	ctx := context.Background()
 	o := withFonts(t, rmrender.Options{Unreadable: rmrender.UnreadablePlaceholder})
+
 	source, err := rmrender.PagePDF(ctx, loadPage(t, linesPage), o)
 	if err != nil {
 		t.Fatal(err)
 	}
+
 	d := openDocument(t, imported(t, source, junkPage))
 	for _, mode := range []rmrender.PDFMode{rmrender.PDFFresh, rmrender.PDFPreserving, rmrender.PDFRecomposed} {
 		pdf, report, err := d.PDF(ctx, mode, o)
 		if err != nil {
 			t.Fatal(err)
 		}
+
 		wantPDF(t, pdf, 1)
+
 		if report.UnreadablePages != 1 || !bytes.Contains(pdf, []byte("NotoSans")) {
 			t.Fatalf("report %+v", report)
 		}
+
 		if mode == rmrender.PDFPreserving && !bytes.HasPrefix(pdf, source) {
 			t.Fatal("the preserving export did not append to the source PDF")
 		}
 	}
+
 	labelled, err := d.PageImage(ctx, 0, 0.25, o)
 	if err != nil {
 		t.Fatal(err)
 	}
+
 	o.Unreadable = rmrender.UnreadableBlank
+
 	blank, err := d.PageImage(ctx, 0, 0.25, o)
 	if err != nil {
 		t.Fatal(err)
 	}
+
 	if inked(blank) == 0 || bytes.Equal(labelled.Pix, blank.Pix) {
 		t.Fatal("the imported page or the label was not drawn")
 	}

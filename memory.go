@@ -18,13 +18,13 @@ import (
 	"unsafe"
 )
 
-const maxInt = math.MaxInt
-
-// goLength converts a C size to a Go int, refusing one past math.MaxInt.
+// goLength converts a C count or length to a Go int, refusing one past
+// math.MaxInt.
 func goLength(n C.size_t, what string) (int, error) {
-	if uint64(n) > maxInt {
+	if uint64(n) > math.MaxInt {
 		return 0, errTooLarge(what)
 	}
+
 	return int(n), nil
 }
 
@@ -69,6 +69,7 @@ func cText(s, what string) (*C.char, error) {
 	return C.CString(s), nil
 }
 
+// freeText releases a C string.
 func freeText(p *C.char) {
 	C.free(unsafe.Pointer(p))
 }
@@ -108,7 +109,7 @@ func takeBitmap(b *C.rmr_bitmap) (*image.RGBA, error) {
 	if err != nil {
 		return nil, err
 	}
-	if width > maxInt/4 || stride < 4*width || (height > 0 && stride > maxInt/height) {
+	if width > math.MaxInt/4 || stride < 4*width || (height > 0 && stride > math.MaxInt/height) {
 		return nil, errTooLarge("bitmap")
 	}
 	img := image.NewRGBA(image.Rect(0, 0, width, height))

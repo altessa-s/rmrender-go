@@ -24,10 +24,10 @@ static inline bool rmr_output_valid(const rmr_output* output) {
  * has decided to fail: it may still finish pages already under way to learn
  * which failure came first, but nothing more reaches the caller. */
 typedef struct {
-  const rmr_output* given;
-  rmr_status status;
-  bool closed;
-  rmr_output output; /* Writes through rmr_output_guarded_write. */
+  const rmr_output* given; /* The output the caller gave, or null. */
+  rmr_status status;       /* The first error the output reported. */
+  bool closed;             /* Whether the output was closed. */
+  rmr_output output;       /* Writes through rmr_output_guarded_write. */
 } rmr_output_guard;
 
 /* rmr_output write passing bytes on to the guarded output while it has not
@@ -36,9 +36,11 @@ static inline rmr_status rmr_output_guarded_write(void* context,
                                                   const uint8_t* bytes,
                                                   size_t size) {
   rmr_output_guard* g = context;
+
   if (g->closed) return g->status;
   if (g->status == RMR_OK)
     g->status = g->given->write(g->given->context, bytes, size);
+
   return g->status;
 }
 

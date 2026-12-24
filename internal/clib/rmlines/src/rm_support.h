@@ -74,9 +74,13 @@ char* rm_arena_strndup(rm_arena* arena, const char* bytes, size_t length);
  * Backed by malloc rather than by the arena because an arena cannot
  * reallocate. */
 typedef struct rm_vec {
+  /* The elements, `capacity` of them allocated and `count` in use. */
   void* data;
+  /* How many elements are in use. */
   size_t count;
+  /* How many elements the allocation has room for. */
   size_t capacity;
+  /* The size of one element in bytes. */
   size_t elem;
 } rm_vec;
 
@@ -96,16 +100,23 @@ void rm_vec_free(rm_vec* vec);
 /* The element at `index`, unchecked. */
 void* rm_vec_at(const rm_vec* vec, size_t index);
 
+/* Why a buffer failed, if it did. */
 typedef enum rm_buf_err : uint8_t {
+  /* No failure so far. */
   RM_BUF_OK = 0,
+  /* An allocation failed. */
   RM_BUF_ERR_OOM,
+  /* A length would not fit in the four bytes the format gives it. */
   RM_BUF_ERR_TOO_LONG,
 } rm_buf_err;
 
 /* A growable byte buffer: what the writer builds a block in. */
 typedef struct rm_buf {
+  /* The bytes written so far. */
   uint8_t* bytes;
+  /* How many bytes are in use. */
   size_t count;
+  /* How many bytes the allocation has room for. */
   size_t capacity;
 
   /* The first failure sticks, including a length that will not fit on the
@@ -113,6 +124,7 @@ typedef struct rm_buf {
   rm_buf_err error;
 } rm_buf;
 
+/* Ready an empty buffer. */
 void rm_buf_init(rm_buf* buf);
 
 /* Release the backing storage and leave the buffer empty. */
@@ -123,13 +135,17 @@ void rm_buf_append(rm_buf* buf, const void* bytes, size_t length);
 
 /* Append one byte, or mark the buffer failed on allocation failure. */
 void rm_buf_append_byte(rm_buf* buf, uint8_t byte);
+/* Drop the bytes past the first `count` and keep the rest. */
 void rm_buf_shrink(rm_buf* buf, size_t count);
 
 /* Backfill a previously reserved length by offset. Growing the buffer may
  * have moved its storage. */
 void rm_write_u32_at(rm_buf* buf, size_t offset, uint32_t value);
+/* Mark the buffer failed; the first failure sticks. */
 void rmi_buf_fail(rm_buf* buf, rm_buf_err error);
+/* Carry the failure of `src`, if any, over to `dst`. */
 void rmi_buf_propagate(rm_buf* dst, const rm_buf* src);
+/* The buffer's failure as a status: RM_OK, or the one that fits the error. */
 rm_status rmi_buf_status(const rm_buf* buf);
 
 /* Hand the bytes over to the caller and leave the buffer empty. Null when the
@@ -140,6 +156,7 @@ uint8_t* rm_buf_take(rm_buf* buf, size_t* out_size);
 /* UTF-8                                                               */
 /* ------------------------------------------------------------------ */
 
+/* Whether the bytes are well-formed UTF-8. */
 bool rm_utf8_is_valid(const char* bytes, size_t length);
 
 /* How many Unicode scalars `length` bytes of **valid** UTF-8 hold. */
@@ -162,6 +179,8 @@ size_t rm_utf8_repair(const char* bytes, size_t length, char* out);
 
 /* Worst-case repair size including NUL, or zero if unrepresentable. */
 size_t rm_utf8_repair_bound(size_t length);
+/* Repair a NUL-terminated string into a new allocation, or null on allocation
+ * failure; the caller frees it. */
 char* rmi_utf8_repair_alloc(const char* text);
 
 /* Decode one scalar of valid UTF-8 and return the next byte offset. Callers
@@ -169,7 +188,10 @@ char* rmi_utf8_repair_alloc(const char* text);
 size_t rm_utf8_next(const char* bytes, size_t length, size_t offset,
                     uint32_t* out_scalar);
 
+/* Running counts of characters and lines in typed text, the way the format
+ * counts them. */
 typedef struct rm_text_counts {
+  /* UTF-16 code units and newlines counted. */
   uint64_t chars, lines;
 } rm_text_counts;
 
@@ -183,7 +205,9 @@ void rm_text_counts_add(rm_text_counts* counts, const char* text,
 
 /* The identifier of a scene element: the author of the edit and its counter. */
 typedef struct rm_crdt_id {
+  /* The editor's running count. */
   uint64_t counter;
+  /* The editor that made the record. */
   uint8_t author;
 } rm_crdt_id;
 
@@ -199,12 +223,14 @@ rm_item_id rm_item_id_of(rm_crdt_id id);
 /* The internal spelling of a public identifier. */
 rm_crdt_id rm_crdt_of(rm_item_id id);
 
+/* The identifier that names no record. */
 constexpr rm_crdt_id RM_CRDT_NONE = {.counter = 0, .author = 0};
 
 /* Keep the last occupied counter representable even when a corrupt run
  * extends past the end of its author's range. */
 static inline uint64_t rmi_span_last(uint64_t start, uint64_t span) {
   if (span <= 1u) return start;
+
   uint64_t delta = span - 1u;
   return delta <= UINT64_MAX - start ? start + delta : UINT64_MAX;
 }
@@ -221,6 +247,7 @@ static inline bool rm_stamp_newer(rm_crdt_id a, rm_crdt_id b) {
 static inline bool rm_id_overlaps(rm_crdt_id id, uint64_t span,
                                   rm_item_id first, uint64_t count) {
   if (!count || !span || id.author != first.author) return false;
+
   return id.counter < first.counter ? first.counter - id.counter < span
                                     : id.counter - first.counter < count;
 }
@@ -233,11 +260,15 @@ static inline bool rm_id_overlaps(rm_crdt_id id, uint64_t span,
  * At a few thousand records a linear scan per question is the parse itself
  * hanging. */
 typedef struct rm_idmap {
+  /* The table of slots, open-addressed. */
   struct rm_idmap_slot* slots;
+  /* How many slots the table has. */
   size_t capacity;
+  /* How many slots are occupied. */
   size_t count;
 } rm_idmap;
 
+/* Ready an empty map. */
 void rm_idmap_init(rm_idmap* map);
 
 /* Release the backing storage and leave the map empty. */
@@ -269,11 +300,15 @@ bool rm_idmap_next(const rm_idmap* map, size_t* cursor, rm_crdt_id* out_key,
  * per attachment while the list is being built and once per image afterwards,
  * and the number of attachments is the file's to choose. */
 typedef struct rm_keymap {
+  /* The table of slots, open-addressed. */
   struct rm_keymap_slot* slots;
+  /* How many slots the table has. */
   size_t capacity;
+  /* How many slots are occupied. */
   size_t count;
 } rm_keymap;
 
+/* Ready an empty map. */
 void rm_keymap_init(rm_keymap* map);
 
 /* Release the backing storage and leave the map empty. */
@@ -298,13 +333,18 @@ bool rm_keymap_get(const rm_keymap* map, const uint8_t key[16],
  * Order inside a group is the order the items were seen, and the chain walk
  * depends on it, because file order is the tie-break of last resort. */
 typedef struct rm_grouping {
+  /* Group number by identifier. */
   rm_idmap index;
 
   /* group number -> [start, end) in `items` */
   uint32_t* starts;
+  /* One past the last item of each group, in `items`. */
   uint32_t* ends;
+  /* The item indexes, group by group. */
   uint32_t* items;
+  /* The number of groups. */
   size_t group_count;
+  /* The number of items grouped. */
   size_t item_count;
 } rm_grouping;
 

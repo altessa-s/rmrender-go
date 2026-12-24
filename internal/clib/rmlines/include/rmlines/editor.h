@@ -29,15 +29,25 @@ extern "C" {
  * files only. */
 typedef struct rm_edit_session rm_edit_session;
 
+/* Open an editing session over a copy of the bytes of a page. On success `*out`
+ * is the session, released with rm_edit_close; on failure it is null and
+ * `error` says why. */
 [[nodiscard]] RM_API rm_status rm_edit_open(const uint8_t* data, size_t size,
                                             rm_edit_session** out,
                                             rm_error* error);
+/* Release a session and the revisions it holds. Null is ignored. */
 RM_API void rm_edit_close(rm_edit_session* session);
+/* The bytes of the current revision; `*size` is their count. Borrowed until the
+ * next successful edit or rm_edit_close. */
 RM_API const uint8_t* rm_edit_bytes(const rm_edit_session* session,
                                     size_t* size);
+/* Step back to the previous revision. False when there is none. */
 RM_API bool rm_edit_undo(rm_edit_session* session);
+/* Step forward to the revision undone last. False when there is none. */
 RM_API bool rm_edit_redo(rm_edit_session* session);
 
+/* Erase the strokes and highlights `ids` name, in one undo step, leaving
+ * tombstones the way rm_erase_items does. */
 [[nodiscard]] RM_API rm_status rm_edit_erase(rm_edit_session* session,
                                              const rm_item_id* ids,
                                              size_t count, rm_error* error);
@@ -50,6 +60,7 @@ RM_API bool rm_edit_redo(rm_edit_session* session);
                                                      rm_item_id stamp,
                                                      const char* name,
                                                      rm_error* error);
+/* Set the visibility of a layer or anchored group node. */
 [[nodiscard]] RM_API rm_status
 rm_edit_set_node_visible(rm_edit_session* session, rm_item_id node,
                          rm_item_id stamp, bool visible, rm_error* error);
@@ -69,8 +80,8 @@ rm_edit_set_node_visible(rm_edit_session* session, rm_item_id node,
  * the operation's anchor stamp. It must be newer than every anchor stamp
  * being replaced. Pure deletion consumes no IDs.
  *
- * On pages with multiple RootText blocks, the edit uses the last block
- * the parser displays (one with a finite text origin).
+ * On pages with multiple RootText blocks, text changes return
+ * RM_ERR_UNVERIFIED. Conflicting roots make the page incomplete at open.
  *
  * Node anchors are tracked across all live-tree nodes (including hidden
  * layers; `0x01`-removed nodes are exempt from pure-deletion
@@ -84,8 +95,13 @@ rm_edit_set_node_visible(rm_edit_session* session, rm_item_id node,
     rm_edit_session* session, size_t start, size_t remove_count,
     const char* utf8, rm_item_id first_new, rm_error* error);
 
+/* One layer of a page: the tree node, the ordering link that places it and
+ * whether it is shown. */
 typedef struct rm_edit_layer {
+  /* The tree node of the layer and the id of its ordering link ({0,0} when
+   * unlinked). */
   rm_item_id node, link;
+  /* Whether the layer is shown. */
   bool visible;
 } rm_edit_layer;
 
@@ -96,6 +112,7 @@ typedef struct rm_edit_layer {
 [[nodiscard]] RM_API rm_status rm_edit_layers(const rm_edit_session* session,
                                               rm_edit_layer** out,
                                               size_t* count, rm_error* error);
+/* Release an array returned by rm_edit_layers. Null is ignored. */
 RM_API void rm_edit_layers_free(rm_edit_layer* layers);
 
 /* Positions are zero-based in the resulting drawing order. Reserve four
@@ -108,16 +125,19 @@ RM_API void rm_edit_layers_free(rm_edit_layer* layers);
                                                  const char* name,
                                                  rm_item_id first,
                                                  rm_error* error);
+/* Move a layer to a new position in the drawing order. */
 [[nodiscard]] RM_API rm_status rm_edit_move_layer(rm_edit_session* session,
                                                   rm_item_id node,
                                                   size_t position,
                                                   rm_item_id first,
                                                   rm_error* error);
+/* Delete a layer. The last remaining layer cannot be deleted. */
 [[nodiscard]] RM_API rm_status rm_edit_delete_layer(rm_edit_session* session,
                                                     rm_item_id node,
                                                     rm_item_id first,
                                                     rm_error* error);
 
+/* An affine transform of the plane, applied to the points of a stroke. */
 typedef struct rm_edit_transform {
   /* x' = a*x + c*y + tx, y' = b*x + d*y + ty, in the item's node space. */
   double a, b, c, d, tx, ty;
@@ -139,6 +159,8 @@ typedef struct rm_edit_transform {
     rm_edit_session* session, const rm_item_id* strokes, size_t count,
     rm_item_id first_new, rm_edit_transform transform, rm_error* error);
 
+/* Cut a stroke down to the half-open range of its samples that starts at
+ * `first_point` and holds `point_count` points. */
 [[nodiscard]] RM_API rm_status rm_edit_cut_stroke(
     rm_edit_session* session, rm_item_id stroke, rm_item_id fresh,
     size_t first_point, size_t point_count, rm_error* error);

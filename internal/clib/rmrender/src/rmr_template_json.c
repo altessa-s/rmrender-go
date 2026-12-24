@@ -8,43 +8,54 @@
 #include "rmr_internal.h"
 #include "rmr_locale.h"
 
+/* A block of compiled expressions. */
 typedef struct block {
-  struct block* next;
+  struct block* next; /* The next block. */
+  /* Forces the block storage to be aligned for any type. */
   max_align_t alignment;
 } block;
 
+/* A compiled program of expressions. */
 typedef struct program {
-  struct program* next;
-  rmr_expression* expression;
+  struct program* next;       /* The next program. */
+  rmr_expression* expression; /* The compiled expression. */
 } program;
 
+/* The kinds of a parsed JSON value. */
 typedef enum { OBJECT, ARRAY, STRING, NUMBER, NIL, BOOLEAN } kind;
 
+/* A parsed JSON value. */
 typedef struct node {
-  struct node *next, *child;
+  struct node *next, *child; /* The next sibling and the first child. */
+  /* The member name of an object entry and the text of a string. */
   char *key, *text;
+  /* Offset of the value in the source and number of children. */
   size_t offset, count;
-  kind type;
-  double number;
+  kind type;     /* What kind of value it is. */
+  double number; /* The value of a number. */
 } node;
 
+/* A template document: its owned blocks, programs and items. */
 struct rmr_template_document {
-  block* blocks;
-  program* programs;
-  rmr_template model;
-  const char *name, *orientation;
-  const char** categories;
-  size_t category_count;
+  block* blocks;                  /* Storage blocks of the document. */
+  program* programs;              /* The compiled expressions. */
+  rmr_template model;             /* The decoded template. */
+  const char *name, *orientation; /* The template's name and orientation. */
+  const char** categories;        /* The template's categories. */
+  size_t category_count;          /* Number of categories. */
 };
 
+/* The parser state while a template JSON is read. */
 typedef struct {
-  const char* source;
+  const char* source; /* The JSON text being parsed. */
+  /* Its length, the read position, the work charged and memory allocated in
+   * bytes. */
   size_t length, pos, work, bytes;
-  rmr_limits limits;
-  rmr_template_document* doc;
-  rmr_error* error;
-  rmr_status status;
-  rmr_locale locale;
+  rmr_limits limits;          /* The limits the decoding runs under. */
+  rmr_template_document* doc; /* The document being built. */
+  rmr_error* error;           /* Where error details are written, or null. */
+  rmr_status status;          /* The first error the parser hit. */
+  rmr_locale locale;          /* The locale numbers are parsed with. */
 } parser;
 
 /* Record the first failure in p and its error; later calls are no-ops. */
@@ -61,6 +72,7 @@ static bool work(parser* p, size_t n) {
     fail(p, RMR_ERR_LIMIT, p->pos, "JSON work limit");
     return false;
   }
+
   p->work += n;
   return true;
 }
@@ -71,6 +83,7 @@ static void* allocate(parser* p, size_t count, size_t size) {
   if (!count || p->status != RMR_OK) return nullptr;
 
   size_t left = p->limits.maximum_plan_bytes - p->bytes;
+
   if (left < sizeof(block) || count > (left - sizeof(block)) / size) {
     fail(p, RMR_ERR_LIMIT, p->pos, "JSON memory limit");
     return nullptr;
@@ -78,6 +91,7 @@ static void* allocate(parser* p, size_t count, size_t size) {
 
   size_t bytes = sizeof(block) + count * size;
   block* b = rmr_calloc(1, bytes);
+
   if (!b) {
     fail(p, RMR_ERR_OUT_OF_MEMORY, p->pos, nullptr);
     return nullptr;
@@ -99,10 +113,12 @@ static void space(parser* p) {
 /* Skip whitespace, then consume c if the parser is positioned on it. */
 static bool take(parser* p, char c) {
   space(p);
+
   if (p->pos < p->length && p->source[p->pos] == c) {
     p->pos++;
     return true;
   }
+
   return false;
 }
 
@@ -111,19 +127,23 @@ static int hex(unsigned char c) {
   if (c >= '0' && c <= '9') return c - '0';
   if (c >= 'a' && c <= 'f') return c - 'a' + 10;
   if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+
   return -1;
 }
 
 /* Parse a \uXXXX escape's four hex digits into a UTF-16 code unit. */
 static unsigned unicode(parser* p) {
   unsigned v = 0;
+
   for (unsigned i = 0; i < 4; i++) {
     if (p->pos == p->length || hex((unsigned char)p->source[p->pos]) < 0) {
       fail(p, RMR_ERR_INVALID_ARGUMENT, p->pos, "invalid Unicode escape");
       return 0;
     }
+
     v = v * 16 + (unsigned)hex((unsigned char)p->source[p->pos++]);
   }
+
   return v;
 }
 
@@ -134,31 +154,40 @@ static char* string(parser* p) {
     fail(p, RMR_ERR_INVALID_ARGUMENT, p->pos, "expected JSON string");
     return nullptr;
   }
+
   size_t start = p->pos, end = start;
+
   /* Find the raw span before allocating; decoding never grows it. */
   while (end < p->length && p->source[end] != '"') {
     if (p->source[end++] == '\\' && end < p->length) end++;
   }
+
   if (end == p->length) {
     fail(p, RMR_ERR_INVALID_ARGUMENT, start, "unterminated JSON string");
     return nullptr;
   }
 
   char* out = allocate(p, end - start + 1, 1);
+
   if (!out) return nullptr;
 
   size_t n = 0;
+
   while (p->pos < end && p->status == RMR_OK) {
     unsigned char c = (unsigned char)p->source[p->pos++];
+
     if (c < 32) {
       fail(p, RMR_ERR_INVALID_ARGUMENT, p->pos - 1, "control byte in string");
       break;
     }
+
     if (c != '\\') {
       out[n++] = (char)c;
       continue;
     }
+
     c = (unsigned char)p->source[p->pos++];
+
     switch (c) {
       case '"':
       case '\\':
@@ -182,18 +211,22 @@ static char* string(parser* p) {
         break;
       case 'u': {
         unsigned v = unicode(p);
+
         if (v >= 0xd800 && v <= 0xdbff) {
           if (p->length - p->pos < 2 || p->source[p->pos] != '\\' ||
               p->source[p->pos + 1] != 'u') {
             fail(p, RMR_ERR_INVALID_ARGUMENT, p->pos, "missing low surrogate");
             break;
           }
+
           p->pos += 2;
           unsigned low = unicode(p);
+
           if (low < 0xdc00 || low > 0xdfff) {
             fail(p, RMR_ERR_INVALID_ARGUMENT, p->pos, "invalid low surrogate");
             break;
           }
+
           v = 0x10000 + (v - 0xd800) * 1024 + low - 0xdc00;
         } else if (v >= 0xdc00 && v <= 0xdfff) {
           fail(p, RMR_ERR_INVALID_ARGUMENT, p->pos, "unpaired surrogate");
@@ -220,6 +253,7 @@ static char* string(parser* p) {
           out[n++] = (char)(0x80 | ((v >> 6) & 63));
           out[n++] = (char)(0x80 | (v & 63));
         }
+
         break;
       }
       default:
@@ -228,7 +262,9 @@ static char* string(parser* p) {
   }
 
   out[n] = 0;
+
   if (p->status == RMR_OK) p->pos = end + 1;
+
   return out;
 }
 
@@ -238,116 +274,181 @@ static bool digit(parser* p) {
          p->source[p->pos] <= '9';
 }
 
+/* Declared ahead for parse_container, which parses each member with it. */
+static node* parse(parser* p, unsigned depth);
+
+/* Parses the members of the object or array that opens with c at the
+ * position before it into v, each member's value one level deeper; a
+ * failure is left in p. */
+static void parse_container(parser* p, node* v, char c, unsigned depth) {
+  v->type = c == '{' ? OBJECT : ARRAY;
+  p->pos++;
+  char close = c == '{' ? '}' : ']';
+
+  if (take(p, close)) return;
+
+  node** tail = &v->child;
+
+  do {
+    char* key = nullptr;
+
+    if (v->type == OBJECT) {
+      key = string(p);
+
+      if (!key || p->status != RMR_OK) return;
+
+      size_t key_work = strlen(key) + 1;
+
+      for (node* n = v->child; n; n = n->next) {
+        if (!work(p, key_work)) return;
+
+        if (!strcmp(n->key, key)) {
+          fail(p, RMR_ERR_INVALID_ARGUMENT, p->pos, "duplicate JSON key");
+          return;
+        }
+      }
+
+      if (!take(p, ':')) {
+        fail(p, RMR_ERR_INVALID_ARGUMENT, p->pos, "missing colon");
+        return;
+      }
+    }
+
+    node* child = parse(p, depth + 1);
+
+    if (!child || p->status != RMR_OK) return;
+
+    child->key = key;
+    *tail = child;
+    tail = &child->next;
+    v->count++;
+
+    if (take(p, close)) return;
+
+  } while (take(p, ','));
+
+  fail(p, RMR_ERR_INVALID_ARGUMENT, p->pos, "missing JSON delimiter");
+}
+
+/* Parses the JSON number that starts with c at the position into v: its
+ * literal text, kept in the arena, and its finite value. */
+static void parse_number(parser* p, node* v, char c) {
+  v->type = NUMBER;
+  size_t start = p->pos;
+
+  if (c == '-') p->pos++;
+  if (!digit(p)) goto number_error;
+  if (p->source[p->pos] == '0')
+    p->pos++;
+  else
+
+    while (digit(p)) p->pos++;
+
+  if (p->pos < p->length && p->source[p->pos] == '.') {
+    p->pos++;
+
+    if (!digit(p)) goto number_error;
+
+    while (digit(p)) p->pos++;
+  }
+
+  if (p->pos < p->length &&
+      (p->source[p->pos] == 'e' || p->source[p->pos] == 'E')) {
+    p->pos++;
+
+    if (p->pos < p->length &&
+        (p->source[p->pos] == '+' || p->source[p->pos] == '-'))
+      p->pos++;
+    if (!digit(p)) goto number_error;
+
+    while (digit(p)) p->pos++;
+  }
+
+  size_t len = p->pos - start;
+  char* buffer = allocate(p, len + 1, 1);
+
+  if (!buffer) return;
+
+  memcpy(buffer, p->source + start, len);
+  v->text = buffer;
+  v->number = rmr_locale_number(buffer, nullptr, p->locale);
+
+  if (!isfinite(v->number)) goto number_error;
+
+  return;
+
+number_error:
+  fail(p, RMR_ERR_INVALID_ARGUMENT, p->pos, "invalid JSON number");
+}
+
+/* Parses the null, true or false literal that starts with c at the position
+ * into v, or fails on anything else. */
+static void parse_literal(parser* p, node* v, char c) {
+  const char* literal = c == 'n'   ? "null"
+                        : c == 't' ? "true"
+                        : c == 'f' ? "false"
+                                   : "";
+  size_t n = strlen(literal);
+
+  if (!n || n > p->length - p->pos || memcmp(p->source + p->pos, literal, n))
+    fail(p, RMR_ERR_INVALID_ARGUMENT, p->pos, "invalid JSON value");
+  else {
+    p->pos += n;
+    v->type = c == 'n' ? NIL : BOOLEAN;
+  }
+}
+
 /* Recursive-descent JSON value parser, returning an arena-allocated node
- * tree; depth bounds object/array nesting. */
+ * tree; depth bounds object/array nesting. Each kind of value is parsed by
+ * its own function, chosen by the value's first character. */
 static node* parse(parser* p, unsigned depth) {
   space(p);
+
   if (depth > 128) {
     fail(p, RMR_ERR_LIMIT, p->pos, "JSON nesting limit");
     return nullptr;
   }
+
   if (!work(p, 1)) return nullptr;
 
   node* v = allocate(p, 1, sizeof *v);
+
   if (!v) return nullptr;
+
   v->offset = p->pos;
+
   if (p->pos == p->length) {
     fail(p, RMR_ERR_INVALID_ARGUMENT, p->pos, "missing JSON value");
     return v;
   }
+
   char c = p->source[p->pos];
-  if (c == '{' || c == '[') {
-    v->type = c == '{' ? OBJECT : ARRAY;
-    p->pos++;
-    char close = c == '{' ? '}' : ']';
-    if (take(p, close)) return v;
 
-    node** tail = &v->child;
-    do {
-      char* key = nullptr;
-      if (v->type == OBJECT) {
-        key = string(p);
-        if (!key || p->status != RMR_OK) return v;
-
-        size_t key_work = strlen(key) + 1;
-        for (node* n = v->child; n; n = n->next) {
-          if (!work(p, key_work)) return v;
-          if (!strcmp(n->key, key)) {
-            fail(p, RMR_ERR_INVALID_ARGUMENT, p->pos, "duplicate JSON key");
-            return v;
-          }
-        }
-
-        if (!take(p, ':')) {
-          fail(p, RMR_ERR_INVALID_ARGUMENT, p->pos, "missing colon");
-          return v;
-        }
-      }
-
-      node* child = parse(p, depth + 1);
-      if (!child || p->status != RMR_OK) return v;
-
-      child->key = key;
-      *tail = child;
-      tail = &child->next;
-      v->count++;
-
-      if (take(p, close)) return v;
-    } while (take(p, ','));
-
-    fail(p, RMR_ERR_INVALID_ARGUMENT, p->pos, "missing JSON delimiter");
-  } else if (c == '"') {
-    v->type = STRING;
-    v->text = string(p);
-  } else if (c == '-' || (c >= '0' && c <= '9')) {
-    v->type = NUMBER;
-    size_t start = p->pos;
-    if (c == '-') p->pos++;
-    if (!digit(p)) goto number_error;
-    if (p->source[p->pos] == '0')
-      p->pos++;
-    else
-      while (digit(p)) p->pos++;
-
-    if (p->pos < p->length && p->source[p->pos] == '.') {
-      p->pos++;
-      if (!digit(p)) goto number_error;
-      while (digit(p)) p->pos++;
-    }
-
-    if (p->pos < p->length &&
-        (p->source[p->pos] == 'e' || p->source[p->pos] == 'E')) {
-      p->pos++;
-      if (p->pos < p->length &&
-          (p->source[p->pos] == '+' || p->source[p->pos] == '-'))
-        p->pos++;
-      if (!digit(p)) goto number_error;
-      while (digit(p)) p->pos++;
-    }
-
-    size_t len = p->pos - start;
-    char* buffer = allocate(p, len + 1, 1);
-    if (!buffer) return v;
-    memcpy(buffer, p->source + start, len);
-    v->text = buffer;
-    v->number = rmr_locale_number(buffer, nullptr, p->locale);
-    if (!isfinite(v->number)) goto number_error;
-    return v;
-
-  number_error:
-    fail(p, RMR_ERR_INVALID_ARGUMENT, p->pos, "invalid JSON number");
-  } else {
-    const char* literal = c == 'n'   ? "null"
-                          : c == 't' ? "true"
-                          : c == 'f' ? "false"
-                                     : "";
-    size_t n = strlen(literal);
-    if (!n || n > p->length - p->pos || memcmp(p->source + p->pos, literal, n))
-      fail(p, RMR_ERR_INVALID_ARGUMENT, p->pos, "invalid JSON value");
-    else {
-      p->pos += n;
-      v->type = c == 'n' ? NIL : BOOLEAN;
-    }
+  switch (c) {
+    case '{':
+    case '[':
+      parse_container(p, v, c, depth);
+      break;
+    case '"':
+      v->type = STRING;
+      v->text = string(p);
+      break;
+    case '-':
+    case '0':
+    case '1':
+    case '2':
+    case '3':
+    case '4':
+    case '5':
+    case '6':
+    case '7':
+    case '8':
+    case '9':
+      parse_number(p, v, c);
+      break;
+    default:
+      parse_literal(p, v, c);
+      break;
   }
 
   return v;
@@ -356,21 +457,25 @@ static node* parse(parser* p, unsigned depth) {
 /* Require v to be of kind wanted, failing with the first mismatch. */
 static bool type(parser* p, node* v, kind wanted) {
   if (p->status != RMR_OK) return false;
+
   if (!v || v->type != wanted) {
     fail(p, RMR_ERR_INVALID_ARGUMENT, v ? v->offset : p->pos,
          "invalid template field type");
     return false;
   }
+
   return true;
 }
 
 /* Named child of object v, or null if key is absent; v must be an object. */
 static node* field(parser* p, node* v, const char* key) {
   if (!type(p, v, OBJECT)) return nullptr;
+
   for (node* n = v->child; n; n = n->next) {
     if (!work(p, strlen(key) + 1)) return nullptr;
     if (!strcmp(n->key, key)) return n;
   }
+
   return nullptr;
 }
 
@@ -384,13 +489,16 @@ static node* optional(parser* p, node* v, const char* key) {
  * as an expression. */
 static void value(parser* p, node* n, rmr_template_value* out) {
   if (p->status != RMR_OK) return;
+
   if (n && n->type == NUMBER) {
     out->number = n->number;
     return;
   }
+
   if (!type(p, n, STRING)) return;
 
   program* pr = allocate(p, 1, sizeof *pr);
+
   if (!pr) return;
 
   rmr_limits l = p->limits;
@@ -399,6 +507,7 @@ static void value(parser* p, node* n, rmr_template_value* out) {
   rmr_error e = {0};
   rmr_status status =
       rmr_expression_compile(n->text, strlen(n->text), &l, &pr->expression, &e);
+
   if (status != RMR_OK) {
     fail(p, status, n->offset, e.message);
     return;
@@ -407,6 +516,7 @@ static void value(parser* p, node* n, rmr_template_value* out) {
   pr->next = p->doc->programs;
   p->doc->programs = pr;
   p->bytes += rmr_expression_bytes(pr->expression);
+
   if (!work(p, rmr_expression_cost(pr->expression))) return;
 
   out->expression = pr->expression;
@@ -419,8 +529,10 @@ static void box(parser* p, node* n, rmr_template_box* out) {
 
   const char* keys[] = {"x", "y", "width", "height"};
   rmr_template_value* values[] = {&out->x, &out->y, &out->width, &out->height};
+
   for (size_t i = 0; i < 4; i++) {
     node* v = optional(p, n, keys[i]);
+
     if (v) value(p, v, values[i]);
   }
 }
@@ -435,6 +547,7 @@ static void repeat(parser* p, node* n, rmr_template_repeat* out) {
       out->kind = RMR_REPEAT_FORWARD;
       return;
     }
+
     if (!strcmp(n->text, "up") || !strcmp(n->text, "left")) {
       out->kind = RMR_REPEAT_BACKWARD;
       return;
@@ -451,13 +564,16 @@ static void color(parser* p, node* n, rmr_color* out) {
 
   char lower[16] = {0};
   size_t len = strlen(n->text);
+
   if (len < sizeof lower)
+
     for (size_t i = 0; i < len; i++) {
       char c = n->text[i];
       lower[i] = c >= 'A' && c <= 'Z' ? (char)(c + ('a' - 'A')) : c;
     }
 
   double gray = -1;
+
   if (!strcmp(lower, "black"))
     gray = 0;
   else if (!strcmp(lower, "white"))
@@ -466,32 +582,39 @@ static void color(parser* p, node* n, rmr_color* out) {
     gray = .5;
   else if (!strcmp(lower, "lightgray") || !strcmp(lower, "lightgrey"))
     gray = .8;
+
   if (gray >= 0) {
     *out = (rmr_color){gray, gray, gray, 1};
     return;
   }
 
   const char* s = n->text;
+
   if (*s == '#') {
     s++;
     len--;
   }
+
   if (len != 6 && len != 8) {
     fail(p, RMR_ERR_INVALID_ARGUMENT, n->offset, "invalid template color");
     return;
   }
 
   uint32_t v = 0;
+
   for (size_t i = 0; i < len; i++) {
     int h = hex((unsigned char)s[i]);
+
     if (h < 0) {
       fail(p, RMR_ERR_INVALID_ARGUMENT, n->offset, "invalid template color");
       return;
     }
+
     v = (v << 4) | (unsigned)h;
   }
 
   if (len == 6) v = (v << 8) | 255;
+
   *out = (rmr_color){(double)(v >> 24) / 255, (double)((v >> 16) & 255) / 255,
                      (double)((v >> 8) & 255) / 255, (double)(v & 255) / 255};
 }
@@ -506,18 +629,23 @@ static bool command(node* n) {
 /* Decode explicit M/L/C/Z path elements plus optional fill/stroke paint. */
 static void path(parser* p, node* n, rmr_template_path* out) {
   node* data = field(p, n, "data");
+
   if (!type(p, data, ARRAY)) return;
 
   size_t count = 0;
+
   for (node* v = data->child; v && p->status == RMR_OK;) {
     if (!work(p, 1)) return;
+
     if (!command(v)) {
       fail(p, RMR_ERR_INVALID_ARGUMENT, v->offset,
            "expected explicit path command");
       return;
     }
+
     char c = v->text[0];
     size_t args = c == 'M' || c == 'L' ? 2 : c == 'C' ? 6 : 0;
+
     if (c != 'M' && c != 'L' && c != 'C' && c != 'Z') {
       fail(p, RMR_ERR_UNSUPPORTED, v->offset, "unsupported path command");
       return;
@@ -532,6 +660,7 @@ static void path(parser* p, node* n, rmr_template_path* out) {
              "missing path coordinate");
         return;
       }
+
       v = v->next;
     }
   }
@@ -539,12 +668,15 @@ static void path(parser* p, node* n, rmr_template_path* out) {
   rmr_template_element* elements = allocate(p, count, sizeof *elements);
   out->elements = elements;
   out->count = count;
+
   if (count && !elements) return;
 
   node* v = data->child;
   bool open = false;
+
   for (size_t i = 0; i < count && p->status == RMR_OK; i++) {
     char c = v->text[0];
+
     if (c != 'M' && !open) {
       fail(p, RMR_ERR_INVALID_ARGUMENT, v->offset, "path must start with move");
       return;
@@ -561,6 +693,7 @@ static void path(parser* p, node* n, rmr_template_path* out) {
                                     &e->control2_x, &e->control2_y,
                                     &e->x,          &e->y};
     size_t start = c == 'C' ? 0 : c == 'Z' ? 6 : 4;
+
     for (size_t k = start; k < 6; k++) {
       value(p, v, coords[k]);
       v = v->next;
@@ -568,16 +701,19 @@ static void path(parser* p, node* n, rmr_template_path* out) {
   }
 
   node *vwidth = optional(p, n, "strokeWidth"),
+
        *stroke = optional(p, n, "strokeColor"),
        *fill = optional(p, n, "fillColor");
   if (vwidth) {
     out->has_stroke_width = true;
     value(p, vwidth, &out->stroke_width);
   }
+
   if (stroke) {
     out->has_stroke_color = true;
     color(p, stroke, &out->stroke);
   }
+
   if (fill) {
     out->has_fill = true;
     color(p, fill, &out->fill);
@@ -591,6 +727,7 @@ static void items(parser* p, node* n, const rmr_template_item** out,
   if (!type(p, n, ARRAY)) return;
 
   rmr_template_item* list = allocate(p, n->count, sizeof *list);
+
   if (n->count && !list) return;
 
   *out = list;
@@ -599,6 +736,7 @@ static void items(parser* p, node* n, const rmr_template_item** out,
 
   for (node* v = n->child; v && p->status == RMR_OK; v = v->next, i++) {
     node* t = field(p, v, "type");
+
     if (!type(p, t, STRING)) return;
 
     if (!strcmp(t->text, "path")) {
@@ -615,6 +753,7 @@ static void items(parser* p, node* n, const rmr_template_item** out,
       box(p, optional(p, v, "boundingBox"), &g->box);
 
       node* r = optional(p, v, "repeat");
+
       if (r) {
         repeat(p, optional(p, r, "rows"), &g->rows);
         repeat(p, optional(p, r, "columns"), &g->columns);
@@ -625,20 +764,24 @@ static void items(parser* p, node* n, const rmr_template_item** out,
       list[i].kind = RMR_TEMPLATE_TEXT;
       rmr_template_text* label = &list[i].text;
       node* text = field(p, v, "text");
+
       if (!type(p, text, STRING)) return;
 
       label->utf8 = text->text;
       label->size = strlen(text->text);
+
       if (label->size > 65536) {
         fail(p, RMR_ERR_LIMIT, text->offset, "text byte limit");
         return;
       }
 
       node* size = optional(p, v, "fontSize");
+
       if (size) {
         label->has_font_size = true;
         value(p, size, &label->font_size);
       }
+
       box(p, optional(p, v, "position"), &label->position);
     } else {
       fail(p, RMR_ERR_UNSUPPORTED, t->offset, "unsupported template item");
@@ -649,14 +792,18 @@ static void items(parser* p, node* n, const rmr_template_item** out,
 
 void rmr_template_document_free(rmr_template_document* d) {
   if (!d) return;
+
   for (program* pr = d->programs; pr; pr = pr->next)
     rmr_expression_free(pr->expression);
+
   block* b = d->blocks;
+
   while (b) {
     block* next = b->next;
     free(b);
     b = next;
   }
+
   free(d);
 }
 
@@ -669,6 +816,7 @@ rmr_status rmr_template_document_decode(const char* json, size_t length,
                     "missing JSON input/output");
 
   rmr_limits l = given ? *given : rmr_limits_default();
+
   /* Bound the scan as well as allocation, even for whitespace-only inputs. */
   if (length > l.maximum_plan_bytes ||
       sizeof(rmr_template_document) > l.maximum_plan_bytes)
@@ -678,6 +826,7 @@ rmr_status rmr_template_document_decode(const char* json, size_t length,
     return rmr_fail(error, RMR_ERR_INVALID_ARGUMENT, 0, "invalid JSON UTF-8");
 
   rmr_template_document* d = rmr_calloc(1, sizeof *d);
+
   if (!d) return rmr_fail(error, RMR_ERR_OUT_OF_MEMORY, 0, nullptr);
 
   parser p = {.source = json,
@@ -688,6 +837,7 @@ rmr_status rmr_template_document_decode(const char* json, size_t length,
               .bytes = sizeof *d};
 
   p.locale = rmr_locale_create();
+
   if (!p.locale) {
     free(d);
     return rmr_fail(error, RMR_ERR_OUT_OF_MEMORY, 0,
@@ -696,51 +846,66 @@ rmr_status rmr_template_document_decode(const char* json, size_t length,
 
   node* root = parse(&p, 0);
   space(&p);
+
   if (p.pos != length)
     fail(&p, RMR_ERR_INVALID_ARGUMENT, p.pos, "trailing JSON data");
 
   if (p.status == RMR_OK && type(&p, root, OBJECT)) {
     node* name = field(&p, root, "name");
+
     if (type(&p, name, STRING)) d->name = name->text;
 
     node* orientation = optional(&p, root, "orientation");
+
     if (orientation && type(&p, orientation, STRING))
       d->orientation = orientation->text;
 
     node* categories = optional(&p, root, "categories");
+
     if (categories && type(&p, categories, ARRAY)) {
       d->categories = allocate(&p, categories->count, sizeof *d->categories);
+
       if (d->categories) {
         d->category_count = categories->count;
         size_t i = 0;
+
         for (node* v = categories->child; v; v = v->next) {
           if (!type(&p, v, STRING)) break;
+
           d->categories[i++] = v->text;
         }
       }
     }
 
     node* constants = optional(&p, root, "constants");
+
     if (constants && type(&p, constants, ARRAY)) {
       if (constants->count > 250)
         fail(&p, RMR_ERR_LIMIT, constants->offset, "template constant limit");
+
       rmr_template_constant* cs = allocate(&p, constants->count, sizeof *cs);
+
       if (cs) {
         d->model.constants = cs;
         d->model.constant_count = constants->count;
         size_t i = 0;
+
         for (node* v = constants->child; v && p.status == RMR_OK;
              v = v->next, i++) {
           if (!type(&p, v, OBJECT)) break;
+
           if (v->count != 1) {
             fail(&p, RMR_ERR_INVALID_ARGUMENT, v->offset,
                  "constant must be a single-pair object");
             break;
           }
+
           cs[i].name = v->child->key;
           cs[i].length = strlen(cs[i].name);
+
           for (size_t j = 0; j < cs[i].length; j++) {
             unsigned char c = (unsigned char)cs[i].name[j];
+
             if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
                   c == '_' || (j && c >= '0' && c <= '9'))) {
               fail(&p, RMR_ERR_INVALID_ARGUMENT, v->offset,
@@ -754,6 +919,7 @@ rmr_status rmr_template_document_decode(const char* json, size_t length,
           if (!cs[i].length)
             fail(&p, RMR_ERR_INVALID_ARGUMENT, v->offset,
                  "empty constant name");
+
           value(&p, v->child, &cs[i].value);
         }
       }
@@ -799,18 +965,20 @@ const char* rmr_template_document_category(const rmr_template_document* d,
 #include <rmrender/document.h>
 
 struct rmr_document_layout {
+  /* Storage that owns the strings of the pages. */
   rmr_template_document* storage;
-  rmr_document_page* pages;
-  const char** deleted;
+  rmr_document_page* pages; /* The live pages in display order. */
+  const char** deleted;     /* The ids of the deleted pages. */
+  /* Number of live pages, number of deleted pages and memory used in bytes. */
   size_t count, deleted_count, bytes;
-  rmr_point canvas;
-  bool landscape;
+  rmr_point canvas; /* The canvas size the document declares. */
+  bool landscape;   /* Whether the document is landscape. */
 };
 
 typedef struct {
-  rmr_document_page page;
-  const char* key;
-  size_t position;
+  rmr_document_page page; /* The page. */
+  const char* key;        /* The ordering key of the page. */
+  size_t position;        /* Position of the page in the source list. */
 } ordered_page;
 
 /* Order entries by page id, then by original document position. */
@@ -824,15 +992,17 @@ static int page_order(const void* a, const void* b) {
 }
 
 typedef struct {
-  const char* id;
-  size_t index;
+  const char* id; /* The page id. */
+  size_t index;   /* Index of the page. */
 } page_key;
 
 /* strcmp of page ids a and b, charging the bytes it inspects (the common
  * prefix plus the deciding byte) to the work budget. */
 static int id_order(parser* p, const char* a, const char* b) {
   size_t n = 0;
+
   while (a[n] && a[n] == b[n]) n++;
+
   work(p, n + 1);
   return (unsigned char)a[n] - (unsigned char)b[n];
 }
@@ -847,18 +1017,25 @@ static page_key* sort_ids(parser* p, page_key* keys, page_key* scratch,
     for (size_t lo = 0; lo < n; lo += 2 * width) {
       size_t mid = n - lo > width ? lo + width : n,
              hi = n - mid > width ? mid + width : n, i = lo, j = mid, k = lo;
+
       while (i < mid && j < hi) {
         bool right = id_order(p, keys[j].id, keys[i].id) < 0;
+
         if (p->status != RMR_OK) return nullptr;
+
         scratch[k++] = right ? keys[j++] : keys[i++];
       }
+
       while (i < mid) scratch[k++] = keys[i++];
+
       while (j < hi) scratch[k++] = keys[j++];
     }
+
     page_key* t = keys;
     keys = scratch;
     scratch = t;
   }
+
   return keys;
 }
 
@@ -880,30 +1057,39 @@ static node* stamped(parser* p, node* entry, const char* key) {
 static bool source_index(const char* text, size_t* out) {
   const char* p = text;
   bool negative = *p == '-';
+
   if (negative) p++;
 
   const char* digits = p;
   size_t count = 0, fraction = 0;
   bool decimal = false;
+
   while (*p && *p != 'e' && *p != 'E') {
     if (*p == '.')
       decimal = true;
     else {
       count++;
+
       if (decimal) fraction++;
     }
+
     p++;
   }
 
   int exponent = 0;
+
   if (*p) {
     p++;
     bool minus = *p == '-';
+
     if (*p == '-' || *p == '+') p++;
+
     while (*p) {
       if (exponent < 1000000) exponent = exponent * 10 + (*p - '0');
+
       p++;
     }
+
     if (minus) exponent = -exponent;
   }
 
@@ -913,27 +1099,36 @@ static bool source_index(const char* text, size_t* out) {
 
   uint64_t value = 0;
   size_t index = 0;
+
   for (p = digits; *p && *p != 'e' && *p != 'E'; p++) {
     if (*p == '.') continue;
+
     unsigned digit_value = (unsigned)(*p - '0');
+
     if ((int64_t)index >= end) {
       if (digit_value) return false;
+
     } else {
       if (value > ((uint64_t)INT64_MAX - digit_value) / 10) return false;
+
       value = value * 10 + digit_value;
     }
+
     index++;
   }
 
   if (value) {
     if (negative || end - (int64_t)count > 18) return false;
+
     for (int64_t i = (int64_t)count; i < end; i++) {
       if (value > (uint64_t)INT64_MAX / 10) return false;
+
       value *= 10;
     }
   }
 
   if (value > SIZE_MAX) return false;
+
   *out = (size_t)value;
   return true;
 }
@@ -949,13 +1144,16 @@ static void redirection(parser* p, node* n, bool stamp,
       page->refused_source = true;
       return;
     }
+
     n = content_optional(p, n, "value");
+
     if (!n) return;
   }
 
   if (n->type == NUMBER && source_index(n->text, &page->source_page)) {
     page->has_source = true;
   } else
+
     page->refused_source = true;
 }
 
@@ -967,6 +1165,7 @@ rmr_status rmr_document_layout_decode(const char* json, size_t length,
     return rmr_fail(error, RMR_ERR_INVALID_ARGUMENT, 0, "missing content JSON");
 
   rmr_limits l = given ? *given : rmr_limits_default();
+
   if (length > l.maximum_plan_bytes ||
       sizeof(rmr_template_document) > l.maximum_plan_bytes)
     return rmr_fail(error, RMR_ERR_LIMIT, 0, "content byte limit");
@@ -976,6 +1175,7 @@ rmr_status rmr_document_layout_decode(const char* json, size_t length,
                     "invalid content UTF-8");
 
   rmr_template_document* storage = rmr_calloc(1, sizeof *storage);
+
   if (!storage) return rmr_fail(error, RMR_ERR_OUT_OF_MEMORY, 0, nullptr);
 
   parser p = {.source = json,
@@ -986,6 +1186,7 @@ rmr_status rmr_document_layout_decode(const char* json, size_t length,
               .bytes = sizeof *storage};
 
   p.locale = rmr_locale_create();
+
   if (!p.locale) {
     free(storage);
     return rmr_fail(error, RMR_ERR_OUT_OF_MEMORY, 0,
@@ -994,10 +1195,12 @@ rmr_status rmr_document_layout_decode(const char* json, size_t length,
 
   node* root = parse(&p, 0);
   space(&p);
+
   if (p.pos != length)
     fail(&p, RMR_ERR_INVALID_ARGUMENT, p.pos, "trailing content JSON");
 
   rmr_document_layout* d = allocate(&p, 1, sizeof *d);
+
   if (d && type(&p, root, OBJECT)) {
     d->storage = storage;
 
@@ -1005,24 +1208,31 @@ rmr_status rmr_document_layout_decode(const char* json, size_t length,
          *h = content_optional(&p, root, "customZoomPageHeight");
     bool valid_w = !w || type(&p, w, NUMBER),
          valid_h = !h || type(&p, h, NUMBER);
+
     if (w && h && valid_w && valid_h && w->number > 0 && h->number > 0 &&
         w->number <= 100000 && h->number <= 100000)
       d->canvas = (rmr_point){w->number, h->number};
 
     node* orientation = content_optional(&p, root, "orientation");
+
     if (orientation && orientation->type == OBJECT)
       orientation = content_optional(&p, orientation, "value");
+
     d->landscape = orientation && orientation->type == STRING &&
                    !strcmp(orientation->text, "landscape");
 
     node *cp = content_optional(&p, root, "cPages"), *pages = nullptr;
+
     if (cp && type(&p, cp, OBJECT)) pages = content_optional(&p, cp, "pages");
     if (pages && !type(&p, pages, ARRAY)) pages = nullptr;
+
     bool crdt = pages && pages->count;
+
     if (!crdt) pages = content_optional(&p, root, "pages");
 
     node* redirects =
         crdt ? nullptr : content_optional(&p, root, "redirectionPageMap");
+
     if (redirects && !type(&p, redirects, ARRAY)) redirects = nullptr;
 
     if (pages && type(&p, pages, ARRAY)) {
@@ -1035,26 +1245,32 @@ rmr_status rmr_document_layout_decode(const char* json, size_t length,
       for (node* entry = pages->child; p.status == RMR_OK && entry;
            entry = entry->next, position++) {
         node* id = crdt ? field(&p, entry, "id") : entry;
+
         if (!type(&p, id, STRING)) break;
+
         ordered_page item = {
             .page = {.id = id->text}, .key = "", .position = position};
 
         if (crdt) {
           node* deleted = stamped(&p, entry, "deleted");
+
           if (deleted && type(&p, deleted, NUMBER) && deleted->number == 1) {
             d->deleted[d->deleted_count++] = id->text;
             continue;
           }
 
           node *name = stamped(&p, entry, "template"),
+
                *key = stamped(&p, entry, "idx");
           if (name && type(&p, name, STRING))
             item.page.template_name = name->text;
           if (key && type(&p, key, STRING)) item.key = key->text;
+
           redirection(&p, content_optional(&p, entry, "redir"), true,
                       &item.page);
         } else {
           redirection(&p, redir, false, &item.page);
+
           if (redir) redir = redir->next;
         }
 
@@ -1069,22 +1285,28 @@ rmr_status rmr_document_layout_decode(const char* json, size_t length,
        * the run is dropped. This stays O(n log n) for documents with
        * thousands of pages, where a pairwise check would exhaust the budget. */
       page_key *keys = nullptr, *scratch = nullptr;
+
       if (p.status == RMR_OK && alive > 1) {
         keys = allocate(&p, alive, sizeof *keys);
         scratch = allocate(&p, alive, sizeof *scratch);
       }
+
       if (keys && scratch) {
         for (size_t i = 0; i < alive; i++)
           keys[i] = (page_key){ordered[i].page.id, i};
+
         keys = sort_ids(&p, keys, scratch, alive);
+
         for (size_t i = 1; keys && i < alive; i++) {
           bool duplicate = !id_order(&p, keys[i - 1].id, keys[i].id);
+
           if (p.status != RMR_OK) break;
           if (duplicate) ordered[keys[i].index].page.id = nullptr;
         }
       }
 
       for (size_t i = 0; p.status == RMR_OK && i < alive; i++)
+
         if (ordered[i].page.id) d->pages[d->count++] = ordered[i].page;
     }
   }
@@ -1142,5 +1364,6 @@ rmr_document_page rmr_document_page_checked(rmr_document_page page,
     page.source_page = 0;
     page.refused_source = true;
   }
+
   return page;
 }

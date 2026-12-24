@@ -23,8 +23,10 @@ rmr_status rmr_validate_path(rmr_path_view path, rmr_limits l, size_t index,
                     "missing path elements");
 
   bool open = false;
+
   for (size_t j = 0; j < path.count; j++) {
     const rmr_element* item = &path.elements[j];
+
     if (item->kind > RMR_CLOSE ||
         (item->kind != RMR_CLOSE &&
          !rmr_point_valid(item->end, l.maximum_coordinate)) ||
@@ -44,10 +46,13 @@ rmr_status rmr_validate_path(rmr_path_view path, rmr_limits l, size_t index,
   return RMR_OK;
 }
 
+/* Creates a plan from draws, copying them and checking them against the limits.
+ */
 rmr_status rmr_plan_create(const rmr_draw* draws, size_t count,
                            rmr_rect viewport, const rmr_limits* given,
                            rmr_plan** out, rmr_error* e) {
   rmr_limits l = given ? *given : rmr_limits_default();
+
   if (!out || (!draws && count) || !isfinite(l.maximum_coordinate) ||
       l.maximum_coordinate <= 0 || l.maximum_coordinate > 1e12 ||
       !isfinite(l.maximum_width) || l.maximum_width <= 0 ||
@@ -70,6 +75,7 @@ rmr_status rmr_plan_create(const rmr_draw* draws, size_t count,
   for (size_t i = 0; i < count; i++) {
     const rmr_draw* d = &draws[i];
     bool stroked = d->mode == RMR_STROKE || d->mode == RMR_FILL_STROKE;
+
     if ((!d->path.elements && d->path.count) || d->mode > RMR_PDF ||
         d->cap > RMR_CAP_BUTT || d->join > RMR_JOIN_MITER ||
         d->blend > RMR_BLEND_MULTIPLY || !rmr_color_valid(d->color) ||
@@ -80,6 +86,7 @@ rmr_status rmr_plan_create(const rmr_draw* draws, size_t count,
       return rmr_fail(e, RMR_ERR_INVALID_ARGUMENT, i, "invalid paint or path");
     if (d->path.count > l.maximum_elements - elements)
       return rmr_fail(e, RMR_ERR_LIMIT, i, "path element limit");
+
     elements += d->path.count;
 
     caps |= d->mode == RMR_PDF     ? RMR_CAP_PDF
@@ -93,6 +100,7 @@ rmr_status rmr_plan_create(const rmr_draw* draws, size_t count,
           d->eraser_count || d->group)
         return rmr_fail(e, RMR_ERR_INVALID_ARGUMENT, i,
                         "invalid combined fill/stroke");
+
       caps |= RMR_CAP_FILL | RMR_CAP_STROKE | RMR_CAP_FILL_STROKE;
     }
 
@@ -100,6 +108,7 @@ rmr_status rmr_plan_create(const rmr_draw* draws, size_t count,
 
     if (d->mode == RMR_TEXT) {
       const rmr_text_view* t = &d->text;
+
       if ((!t->utf8 && t->size) || d->path.count || d->mask.bytes ||
           d->eraser_count || d->group || !isfinite(t->font_size) ||
           t->font_size <= 0 || t->font_size > l.maximum_width ||
@@ -118,6 +127,7 @@ rmr_status rmr_plan_create(const rmr_draw* draws, size_t count,
         return rmr_fail(e, RMR_ERR_LIMIT, i, "text byte limit");
       if (!rmr_utf8_valid(t->utf8, t->size))
         return rmr_fail(e, RMR_ERR_INVALID_ARGUMENT, i, "invalid text UTF-8");
+
       mask_bytes += t->size;
     } else if (d->text.utf8 || d->text.size) {
       return rmr_fail(e, RMR_ERR_INVALID_ARGUMENT, i,
@@ -127,20 +137,25 @@ rmr_status rmr_plan_create(const rmr_draw* draws, size_t count,
     if (d->mode == RMR_IMAGE || d->mode == RMR_PDF) {
       const rmr_image_view* im = &d->image;
       rmr_transform t = im->transform;
+
       if (!im->bytes || !im->size || d->mask.bytes || d->eraser_count ||
           d->group || !isfinite(t.a) || !isfinite(t.b) || !isfinite(t.c) ||
           !isfinite(t.d) || !isfinite(t.tx) || !isfinite(t.ty))
         return rmr_fail(e, RMR_ERR_INVALID_ARGUMENT, i,
                         "invalid image command");
+
       for (unsigned corner = 0; corner < 4; corner++) {
         rmr_point p =
             rmr_transform_point(t, (rmr_point){corner & 1, corner >> 1});
+
         if (!rmr_point_valid(p, l.maximum_coordinate))
           return rmr_fail(e, RMR_ERR_INVALID_ARGUMENT, i,
                           "image transform out of range");
       }
+
       if (im->size > l.maximum_plan_bytes - mask_bytes)
         return rmr_fail(e, RMR_ERR_LIMIT, i, "encoded image memory limit");
+
       mask_bytes += im->size;
     } else if (d->image.bytes || d->image.size) {
       return rmr_fail(e, RMR_ERR_INVALID_ARGUMENT, i,
@@ -152,6 +167,7 @@ rmr_status rmr_plan_create(const rmr_draw* draws, size_t count,
 
     if (d->mask.bytes) {
       const rmr_mask_view* m = &d->mask;
+
       if (d->mode != RMR_FILL || !m->width || !m->height ||
           m->width > SIZE_MAX - 7 || m->stride < (m->width + 7) / 8 ||
           !rmr_point_valid((rmr_point){m->box.x, m->box.y},
@@ -167,6 +183,7 @@ rmr_status rmr_plan_create(const rmr_draw* draws, size_t count,
           m->stride > l.maximum_bitmap_bytes / m->height ||
           m->stride > (l.maximum_plan_bytes - mask_bytes) / m->height)
         return rmr_fail(e, RMR_ERR_LIMIT, i, "mask memory limit");
+
       mask_bytes += m->stride * m->height;
       caps |= RMR_CAP_MASK;
     } else if (d->mask.width || d->mask.height || d->mask.stride) {
@@ -174,21 +191,27 @@ rmr_status rmr_plan_create(const rmr_draw* draws, size_t count,
     }
 
     rmr_status status = rmr_validate_path(d->path, l, i, e);
+
     if (status != RMR_OK) return status;
 
     if (d->eraser_count && !d->erasers)
       return rmr_fail(e, RMR_ERR_INVALID_ARGUMENT, i, "missing eraser paths");
     if (d->eraser_count > l.maximum_elements - eraser_count)
       return rmr_fail(e, RMR_ERR_LIMIT, i, "eraser reference limit");
+
     eraser_count += d->eraser_count;
+
     if (d->eraser_count) caps |= RMR_CAP_ERASE;
 
     for (size_t k = 0; k < d->eraser_count; k++) {
       rmr_path_view path = d->erasers[k];
+
       if (path.count > l.maximum_elements - elements)
         return rmr_fail(e, RMR_ERR_LIMIT, i, "eraser geometry limit");
+
       elements += path.count;
       status = rmr_validate_path(path, l, i, e);
+
       if (status != RMR_OK) return status;
     }
 
@@ -203,27 +226,37 @@ rmr_status rmr_plan_create(const rmr_draw* draws, size_t count,
            draws[i - 1].group_blend != d->group_blend))
         return rmr_fail(e, RMR_ERR_INVALID_ARGUMENT, i,
                         "inconsistent group style");
+
       caps |= RMR_CAP_GROUP;
+
       if (d->group_blend == RMR_BLEND_DARKEN) caps |= RMR_CAP_DARKEN;
       if (d->group_blend == RMR_BLEND_MULTIPLY) caps |= RMR_CAP_MULTIPLY;
     }
   }
 
   size_t bytes = sizeof(rmr_plan);
+
   if (bytes > l.maximum_plan_bytes ||
       count > (l.maximum_plan_bytes - bytes) / sizeof(rmr_draw))
     return rmr_fail(e, RMR_ERR_LIMIT, 0, "plan memory limit");
+
   bytes += count * sizeof(rmr_draw);
+
   if (eraser_count > (l.maximum_plan_bytes - bytes) / sizeof(rmr_path_view))
     return rmr_fail(e, RMR_ERR_LIMIT, 0, "eraser reference memory limit");
+
   bytes += eraser_count * sizeof(rmr_path_view);
+
   if (elements > (l.maximum_plan_bytes - bytes) / sizeof(rmr_element))
     return rmr_fail(e, RMR_ERR_LIMIT, 0, "plan memory limit");
+
   bytes += elements * sizeof(rmr_element);
+
   if (mask_bytes > l.maximum_plan_bytes - bytes)
     return rmr_fail(e, RMR_ERR_LIMIT, 0, "plan payload memory limit");
 
   rmr_plan* p = rmr_calloc(1, sizeof *p);
+
   if (!p) return rmr_fail(e, RMR_ERR_OUT_OF_MEMORY, 0, nullptr);
 
   p->draws = count ? rmr_calloc(count, sizeof *p->draws) : nullptr;
@@ -231,6 +264,7 @@ rmr_status rmr_plan_create(const rmr_draw* draws, size_t count,
   p->masks = mask_bytes ? rmr_alloc(mask_bytes) : nullptr;
   p->erasers =
       eraser_count ? rmr_calloc(eraser_count, sizeof *p->erasers) : nullptr;
+
   if ((count && !p->draws) || (elements && !p->elements) ||
       (mask_bytes && !p->masks) || (eraser_count && !p->erasers)) {
     rmr_plan_free(p);
@@ -244,6 +278,7 @@ rmr_status rmr_plan_create(const rmr_draw* draws, size_t count,
 
   size_t at = 0, mask_at = 0, eraser_at = 0;
   double x0 = INFINITY, y0 = INFINITY, x1 = -INFINITY, y1 = -INFINITY;
+
   for (size_t i = 0; i < count; i++) {
     const rmr_draw* d = &draws[i];
     p->draws[i] = *d;
@@ -257,8 +292,11 @@ rmr_status rmr_plan_create(const rmr_draw* draws, size_t count,
     if (d->mode == RMR_TEXT) {
       p->draws[i].text.utf8 =
           d->text.size ? (const char*)(p->masks + mask_at) : nullptr;
+
       if (d->text.size) memcpy(p->masks + mask_at, d->text.utf8, d->text.size);
+
       mask_at += d->text.size;
+
       if (d->text.bounds.width > 0 && d->text.bounds.height > 0) {
         include((rmr_point){d->text.origin.x + d->text.bounds.x,
                             d->text.origin.y + d->text.bounds.y},
@@ -279,26 +317,34 @@ rmr_status rmr_plan_create(const rmr_draw* draws, size_t count,
     }
 
     p->draws[i].path.elements = d->path.count ? p->elements + at : nullptr;
+
     if (d->path.count)
       memcpy(p->elements + at, d->path.elements,
              d->path.count * sizeof *p->elements);
+
     at += d->path.count;
 
     p->draws[i].erasers = d->eraser_count ? p->erasers + eraser_at : nullptr;
+
     for (size_t k = 0; k < d->eraser_count; k++) {
       rmr_path_view path = d->erasers[k];
       p->erasers[eraser_at++] =
           (rmr_path_view){path.count ? p->elements + at : nullptr, path.count};
+
       if (path.count)
         memcpy(p->elements + at, path.elements,
                path.count * sizeof *p->elements);
+
       at += path.count;
     }
 
     double lx0 = INFINITY, ly0 = INFINITY, lx1 = -INFINITY, ly1 = -INFINITY;
+
     for (size_t j = 0; j < d->path.count; j++) {
       const rmr_element* item = &d->path.elements[j];
+
       if (item->kind != RMR_CLOSE) include(item->end, &lx0, &ly0, &lx1, &ly1);
+
       if (item->kind == RMR_CURVE) {
         include(item->control1, &lx0, &ly0, &lx1, &ly1);
         include(item->control2, &lx0, &ly0, &lx1, &ly1);
@@ -319,12 +365,15 @@ rmr_status rmr_plan_create(const rmr_draw* draws, size_t count,
       include((rmr_point){lx1 + pad, ly1 + pad}, &x0, &y0, &x1, &y1);
     }
   }
+
   if (isfinite(x0)) p->bounds = (rmr_rect){x0, y0, x1 - x0, y1 - y0};
 
   *out = p;
   return RMR_OK;
 }
 
+/* Frees the draws and the element, mask and eraser storage of a plan; a null
+ * pointer is a no-op. */
 void rmr_plan_free(rmr_plan* p) {
   if (p) {
     free(p->draws);
@@ -335,29 +384,39 @@ void rmr_plan_free(rmr_plan* p) {
   }
 }
 
+/* Returns the memory a plan uses, in bytes. */
 size_t rmr_plan_bytes(const rmr_plan* p) { return p ? p->bytes : 0; }
 
+/* Returns the number of draws, or 0 for a null plan. */
 size_t rmr_plan_count(const rmr_plan* p) { return p ? p->count : 0; }
 
+/* Returns the viewport the plan was created for, or an empty rectangle for a
+ * null plan. */
 rmr_rect rmr_plan_viewport(const rmr_plan* p) {
   return p ? p->viewport : (rmr_rect){0};
 }
 
+/* Returns the bounds of a plan. */
 rmr_rect rmr_plan_bounds(const rmr_plan* p) {
   return p ? p->bounds : (rmr_rect){0};
 }
 
+/* Returns draw i of a plan. */
 const rmr_draw* rmr_plan_draw(const rmr_plan* p, size_t i) {
   return p && i < p->count ? &p->draws[i] : nullptr;
 }
 
+/* Returns how many leading draws of the plan come from the template and form
+ * the background. */
 size_t rmr_plan_background(const rmr_plan* p) { return p ? p->background : 0; }
 
+/* Executes every draw of a plan against a backend. */
 rmr_status rmr_plan_execute(const rmr_plan* p, const rmr_backend* b,
                             rmr_cancel_fn cancel, void* context, rmr_error* e) {
   return rmr_plan_execute_range(p, 0, p ? p->count : 0, b, cancel, context, e);
 }
 
+/* Executes the draws of a range against a backend. */
 rmr_status rmr_plan_execute_range(const rmr_plan* p, size_t first, size_t end,
                                   const rmr_backend* b, rmr_cancel_fn cancel,
                                   void* context, rmr_error* e) {
@@ -374,13 +433,17 @@ rmr_status rmr_plan_execute_range(const rmr_plan* p, size_t first, size_t end,
 
   rmr_status s = b->begin(b->context, p->viewport);
   size_t index = first;
+
   if (s == RMR_OK)
+
     for (; index < end; index++) {
       if (cancel && cancel(context)) {
         s = RMR_ERR_CANCELLED;
         break;
       }
+
       s = b->draw(b->context, &p->draws[index]);
+
       if (s != RMR_OK) break;
     }
 
@@ -399,6 +462,7 @@ rmr_status rmr_plan_execute_range(const rmr_plan* p, size_t first, size_t end,
   return RMR_OK;
 }
 
+/* Concatenates plans into one plan on a viewport. */
 rmr_status rmr_plan_concat(const rmr_plan* const* plans, size_t count,
                            rmr_rect viewport, const rmr_limits* given,
                            rmr_plan** out, rmr_error* e) {
@@ -406,14 +470,17 @@ rmr_status rmr_plan_concat(const rmr_plan* const* plans, size_t count,
     return rmr_fail(e, RMR_ERR_INVALID_ARGUMENT, 0, "missing plans");
 
   rmr_limits l = given ? *given : rmr_limits_default();
+
   if (count > l.maximum_elements)
     return rmr_fail(e, RMR_ERR_LIMIT, 0, "plan count limit");
 
   size_t draws = 0;
+
   for (size_t i = 0; i < count; i++) {
     if (!plans[i]) return rmr_fail(e, RMR_ERR_INVALID_ARGUMENT, i, "null plan");
     if (plans[i]->count > l.maximum_draws - draws)
       return rmr_fail(e, RMR_ERR_LIMIT, i, "combined draw limit");
+
     draws += plans[i]->count;
   }
 
@@ -421,17 +488,22 @@ rmr_status rmr_plan_concat(const rmr_plan* const* plans, size_t count,
     return rmr_fail(e, RMR_ERR_LIMIT, 0, "composition scratch limit");
 
   rmr_draw* commands = draws ? rmr_alloc(draws * sizeof *commands) : nullptr;
+
   if (draws && !commands) return rmr_fail(e, RMR_ERR_OUT_OF_MEMORY, 0, nullptr);
 
   size_t at = 0;
   uint64_t token = 0;
+
   for (size_t i = 0; i < count; i++) {
     uint64_t previous = 0;
+
     for (size_t j = 0; j < plans[i]->count; j++) {
       rmr_draw d = plans[i]->draws[j];
       uint64_t original = d.group;
+
       if (original && original != previous) token++;
       if (original) d.group = token;
+
       previous = original;
       commands[at++] = d;
     }

@@ -10,6 +10,7 @@
 #include "../common/rmr_font_calibration.h"
 #include "rmr_typography_internal.h"
 
+/* The bundled font file names, indexed by face and style. */
 static const char* const names[] = {"NotoSans-Regular",
                                     "NotoSans-Bold",
                                     "NotoSans-Italic",
@@ -24,15 +25,20 @@ static const char* const names[] = {"NotoSans-Regular",
                                     "NotoSansJP-Variable",
                                     "NotoSansThaiLooped-Variable"};
 
+/* The Core Text fonts of one font set: descriptors and fonts made from them. */
 struct rmr_apple_fonts {
+  /* Core Text descriptors of the bundled font files, one per face and style. */
   CTFontDescriptorRef descriptors[13];
 };
 
 /* Release fonts and the descriptors it holds; a no-op for nullptr. */
 void rmr_apple_fonts_free(rmr_apple_fonts* f) {
   if (!f) return;
+
   for (size_t i = 0; i < 13; i++)
+
     if (f->descriptors[i]) CFRelease(f->descriptors[i]);
+
   free(f);
 }
 
@@ -46,28 +52,35 @@ rmr_status rmr_apple_fonts_create(rmr_font_resolve_fn resolve, void* context,
 
   rmr_limits l = given ? *given : rmr_limits_default();
   rmr_apple_fonts* f = calloc(1, sizeof *f);
+
   if (!f)
     return rmr_apple_text_error(e, RMR_ERR_OUT_OF_MEMORY,
                                 "font allocation failed");
+
   size_t total = 0;
   rmr_status s = RMR_OK;
 
   for (size_t i = 0; i < 13; i++) {
     rmr_asset_view view = {0};
     s = resolve(context, names[i], &view);
+
     if (s != RMR_OK) break;
+
     if (!view.bytes || !view.size) {
       s = RMR_ERR_UNSUPPORTED;
       break;
     }
+
     if (view.size > l.maximum_plan_bytes - total || view.size > LONG_MAX) {
       s = RMR_ERR_LIMIT;
       break;
     }
+
     total += view.size;
 
     CFDataRef data =
         CFDataCreate(kCFAllocatorDefault, view.bytes, (CFIndex)view.size);
+
     if (!data) {
       s = RMR_ERR_OUT_OF_MEMORY;
       break;
@@ -75,11 +88,14 @@ rmr_status rmr_apple_fonts_create(rmr_font_resolve_fn resolve, void* context,
 
     CFArrayRef descriptors = CTFontManagerCreateFontDescriptorsFromData(data);
     CFRelease(data);
+
     if (!descriptors || CFArrayGetCount(descriptors) == 0) {
       if (descriptors) CFRelease(descriptors);
+
       s = RMR_ERR_BACKEND;
       break;
     }
+
     f->descriptors[i] =
         (CTFontDescriptorRef)CFRetain(CFArrayGetValueAtIndex(descriptors, 0));
     CFRelease(descriptors);
@@ -99,13 +115,16 @@ static CTFontDescriptorRef weighted(CTFontDescriptorRef d, double weight) {
   int axis = 0x77676874;
   CFNumberRef key =
       CFNumberCreate(kCFAllocatorDefault, kCFNumberIntType, &axis);
+
   if (!key) return nullptr;
+
   CTFontDescriptorRef result =
       CTFontDescriptorCreateCopyWithVariation(d, key, weight);
   CFRelease(key);
   return result;
 }
 
+/* Returns the Core Text font of the given size, face and style. */
 CTFontRef rmr_ct_font(const rmr_apple_fonts* fonts, double size,
                       rmr_type_face face, bool bold, bool italic, int script) {
   unsigned file;
@@ -147,9 +166,12 @@ CTFontRef rmr_ct_font(const rmr_apple_fonts* fonts, double size,
   }
 
   double width = 1, nearest = INFINITY;
+
   for (size_t i = 0; i < rmr_stretch_count; i++) {
     if (strcmp(key, rmr_stretches[i].key) != 0) continue;
+
     double distance = fabs(size - rmr_stretches[i].size);
+
     if (distance < nearest) {
       nearest = distance;
       width = rmr_stretches[i].width;
@@ -175,6 +197,7 @@ CTFontRef rmr_ct_font(const rmr_apple_fonts* fonts, double size,
 
     CFMutableArrayRef cascade =
         CFArrayCreateMutable(kCFAllocatorDefault, 6, &kCFTypeArrayCallBacks);
+
     if (!cascade) {
       CFRelease(descriptor);
       return nullptr;
@@ -182,11 +205,13 @@ CTFontRef rmr_ct_font(const rmr_apple_fonts* fonts, double size,
 
     for (unsigned i = 0; i < 6; i++) {
       CTFontDescriptorRef d = weighted(fonts->descriptors[order[i]], cw);
+
       if (!d) {
         CFRelease(cascade);
         CFRelease(descriptor);
         return nullptr;
       }
+
       CFArrayAppendValue(cascade, d);
       CFRelease(d);
     }
@@ -200,6 +225,7 @@ CTFontRef rmr_ct_font(const rmr_apple_fonts* fonts, double size,
               : nullptr;
 
     if (attrs) CFRelease(attrs);
+
     CFRelease(cascade);
     CFRelease(descriptor);
     descriptor = next;
@@ -213,6 +239,7 @@ CTFontRef rmr_ct_font(const rmr_apple_fonts* fonts, double size,
   return font;
 }
 
+/* Returns the kerning adjustment of a character for a face and script. */
 double rmr_ct_kern(UniChar c, rmr_type_face face, bool bold, bool italic,
                    int script) {
   if (script >= 0) return script == 2 ? 0 : rmr_noto_glyph_share(c);
@@ -222,6 +249,7 @@ double rmr_ct_kern(UniChar c, rmr_type_face face, bool bold, bool italic,
                     : rmr_serif_glyph_share(c);
   if (face == RMR_FACE_MEDIUM && !bold)
     return italic ? 0 : rmr_sans_medium_glyph_share(c);
+
   return bold     ? rmr_sans_bold_glyph_share(c)
          : italic ? rmr_sans_italic_glyph_share(c)
                   : rmr_sans_glyph_share(c);
@@ -229,10 +257,11 @@ double rmr_ct_kern(UniChar c, rmr_type_face face, bool bold, bool italic,
 
 #include "../../adapters/rmr_files.h"
 
+/* The directory a font set is loaded from. */
 typedef struct {
-  const char* directory;
-  rmr_buffer current;
-  size_t maximum;
+  const char* directory; /* The directory the font files are read from. */
+  rmr_buffer current;    /* The font file read last. */
+  size_t maximum;        /* The largest font file accepted, in bytes. */
 } font_directory;
 
 /* rmr_font_resolve_fn callback: read name+".ttf" from the configured
@@ -243,11 +272,14 @@ static rmr_status directory_font(void* context, const char* name,
   rmr_buffer_free(&d->current);
   rmr_status status = rmr_read_resource(d->directory, name, strlen(name),
                                         ".ttf", d->maximum, &d->current);
+
   if (status == RMR_OK)
     *out = (rmr_asset_view){d->current.bytes, d->current.size};
+
   return status;
 }
 
+/* Loads a font set from the bundled font files in a directory. */
 rmr_status rmr_apple_fonts_create_directory(const char* directory,
                                             const rmr_limits* limits,
                                             rmr_apple_fonts** out,
@@ -255,6 +287,7 @@ rmr_status rmr_apple_fonts_create_directory(const char* directory,
   if (!directory)
     return rmr_apple_text_error(e, RMR_ERR_INVALID_ARGUMENT,
                                 "missing font directory");
+
   font_directory d = {.directory = directory,
                       .maximum = limits
                                      ? limits->maximum_plan_bytes
@@ -265,11 +298,13 @@ rmr_status rmr_apple_fonts_create_directory(const char* directory,
   return status;
 }
 
+/* Records a text error message and returns its status. */
 rmr_status rmr_apple_text_error(rmr_error* e, rmr_status s,
                                 const char* message) {
   if (e) {
     *e = (rmr_error){.code = s};
     snprintf(e->message, sizeof e->message, "%s", message);
   }
+
   return s;
 }

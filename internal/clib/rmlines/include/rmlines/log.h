@@ -37,7 +37,9 @@ extern "C" {
  * lost (RM_LOG_ERROR), or the format held something this parser does not know
  * and read past (RM_LOG_DEBUG). */
 typedef enum rm_log_level : int {
+  /* A piece of the format this parser does not know and read past. */
   RM_LOG_DEBUG,
+  /* A piece of the page was lost. */
   RM_LOG_ERROR,
 } rm_log_level;
 

@@ -34,14 +34,17 @@ size_t rmr_pdf_decimal(char out[RMR_PDF_NUMBER_SIZE], double v,
 
 /* Growable bytes; a failed allocation sets failed and drops later appends. */
 typedef struct {
-  uint8_t* bytes;
-  size_t size, capacity;
+  uint8_t* bytes;        /* The text so far. */
+  size_t size, capacity; /* Length and allocated size. */
+  /* Set when an allocation failed, after which appends are ignored. */
   bool failed;
 } rmr_pdf_text;
 
 /* Makes room for more bytes; false (and failed set) when it cannot. */
 bool rmr_pdf_text_reserve(rmr_pdf_text* t, size_t more);
+/* Appends bytes to a text buffer. */
 void rmr_pdf_text_append(rmr_pdf_text* t, const void* bytes, size_t size);
+/* Appends a C string to a text buffer. */
 void rmr_pdf_text_string(rmr_pdf_text* t, const char* s);
 /* GCC targeting MinGW reads the plain printf archetype as Microsoft's, which
  * has no %zu; the C runtime these files are built against does format it. */
@@ -58,6 +61,7 @@ RMR_PRINTF(2, 3)
 void rmr_pdf_text_format(rmr_pdf_text* t, const char* format, ...);
 /* v through rmr_pdf_number, or rmr_pdf_decimal when decimals is nonzero. */
 void rmr_pdf_text_number(rmr_pdf_text* t, double v, unsigned decimals);
+/* Frees a text buffer. */
 void rmr_pdf_text_free(rmr_pdf_text* t);
 
 /* One indirect object of a batch. A stream object holds its dictionary's
@@ -65,11 +69,12 @@ void rmr_pdf_text_free(rmr_pdf_text* t);
  * deflated when the batch runs; any other object holds its whole value in
  * dict. The batch owns both. */
 typedef struct {
-  uint32_t number;
-  bool stream;
+  uint32_t number; /* The object number. */
+  bool stream; /* Whether the object is a stream rather than a plain value. */
+  /* The dictionary entries, or the whole value of a non-stream. */
   rmr_pdf_text dict;
-  uint8_t* data;
-  size_t size;
+  uint8_t* data; /* The unencoded stream data. */
+  size_t size;   /* Length of the stream data. */
 } rmr_pdf_object;
 
 /* Objects serialized together into chunk ("N 0 obj ... endobj" each), object
@@ -80,20 +85,21 @@ typedef struct rmr_pdf_batch {
   struct rmr_pdf_batch* next; /* the pipeline's, while queued */
   bool started, done;         /* the pipeline's */
   rmr_pdf_object* objects;
-  size_t count, capacity;
-  uint32_t root;
-  rmr_pdf_text chunk;
-  size_t* offsets;
-  rmr_status status;
+  size_t count, capacity; /* Number of objects and the table size. */
+  uint32_t root;          /* Object number of the page's root object. */
+  rmr_pdf_text chunk;     /* The serialized text of the batch. */
+  size_t* offsets;        /* Offsets of the objects in the serialized text. */
+  rmr_status status;      /* The first error serializing hit. */
   /* The caller's: run, when set, replaces serializing the objects (it
    * fills chunk or status from work); discard releases work that never ran
    * and is called by rmr_pdf_batch_free; extra is freed with the batch. */
   void (*run)(struct rmr_pdf_batch*);
+  /* Callback that releases the work attached to the batch. */
   void (*discard)(struct rmr_pdf_batch*);
-  void* work;
-  size_t tag;
-  bool last;
-  rmr_buffer extra;
+  void* work;       /* Work attached by the producer, released by discard. */
+  size_t tag;       /* Tag the producer gave the batch. */
+  bool last;        /* Whether this is the last batch. */
+  rmr_buffer extra; /* Extra bytes written after the objects. */
 } rmr_pdf_batch;
 
 /* Appends an empty object numbered number, or null when allocation fails. */
@@ -113,6 +119,7 @@ rmr_pdf_pipeline* rmr_pdf_pipeline_create(size_t workers);
 /* Workers worth starting on this machine: the online processors less one,
  * at most 8. */
 size_t rmr_pdf_pipeline_workers(void);
+/* Submits a batch for compression. */
 void rmr_pdf_pipeline_submit(rmr_pdf_pipeline* p, rmr_pdf_batch* b);
 /* Batches submitted and not yet returned by rmr_pdf_pipeline_next. */
 size_t rmr_pdf_pipeline_pending(const rmr_pdf_pipeline* p);
@@ -128,6 +135,7 @@ void rmr_pdf_pipeline_free(rmr_pdf_pipeline* p);
 
 /* SHA-256 of size bytes, the key for deduplicating identical images. */
 typedef rmr_sha256_digest rmr_pdf_digest;
+/* Returns the digest of a byte range. */
 rmr_pdf_digest rmr_pdf_hash(const uint8_t* bytes, size_t size);
 
 #endif

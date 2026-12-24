@@ -25,6 +25,7 @@ func fuzzLimits() *rmrender.Limits {
 	l.MaximumBitmapBytes = 16 << 20
 	l.MaximumPDFBytes = 16 << 20
 	l.MaximumPlanBytes = 64 << 20
+
 	return &l
 }
 
@@ -36,34 +37,43 @@ func FuzzPage(f *testing.F) {
 	if err != nil {
 		f.Fatal(err)
 	}
+
 	for _, path := range seeds {
 		data, err := os.ReadFile(path)
 		if err != nil {
 			f.Fatal(err)
 		}
+
 		f.Add(data)
 	}
+
 	o := withFonts(f, rmrender.Options{Limits: fuzzLimits(), Template: "P Lines small"})
 	f.Fuzz(func(t *testing.T, data []byte) {
 		wantError := func(err error) bool {
 			t.Helper()
+
 			if err == nil {
 				return false
 			}
+
 			var e *rmrender.Error
 			if !errors.As(err, &e) || e.Status == rmrender.StatusOK {
 				t.Fatalf("not an *Error: %v", err)
 			}
+
 			return true
 		}
+
 		img, err := rmrender.PageImage(context.Background(), data, 0.05, o)
 		if !wantError(err) && img.Bounds().Empty() {
 			t.Fatal("an empty image")
 		}
+
 		pdf, err := rmrender.PagePDF(context.Background(), data, o)
 		if !wantError(err) {
 			wantPDF(t, pdf, 1)
 		}
+
 		m, err := rmrender.PageMarks(data, "", o)
 		if !wantError(err) {
 			for _, b := range m.Bands {

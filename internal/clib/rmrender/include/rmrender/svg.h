@@ -14,12 +14,16 @@
  * platform bitmap entry points; it is used for PDF commands. A null callback
  * removes the matching capability, so such plans return UNSUPPORTED. */
 #define RMR_SVG_PROVIDER_ABI 1u
+/* An SVG provider: the callbacks that supply fonts and images to the SVG
+ * output. */
 typedef struct {
-  uint32_t abi_version;
-  size_t struct_size;
-  void* context;
+  uint32_t abi_version; /* ABI version of this struct. */
+  size_t struct_size;   /* Size of this struct as the caller built it. */
+  void* context;        /* Context passed to the callbacks. */
+  /* Converts a line of text to an outline path. */
   rmr_status (*text)(void* context, const rmr_text_view* text,
                      const rmr_limits* limits, rmr_path* out);
+  /* Rasterizes a plan for the parts of the SVG that stay raster. */
   rmr_status (*raster)(void* context, const rmr_plan* plan,
                        const rmr_sheet* sheet, const rmr_limits* limits,
                        rmr_bitmap* out);
@@ -27,8 +31,8 @@ typedef struct {
 
 /* One standalone UTF-8 SVG 1.1 document per page, in input order. */
 typedef struct {
-  rmr_buffer* pages;
-  size_t count;
+  rmr_buffer* pages; /* The SVG documents, one per plan. */
+  size_t count;      /* Number of documents. */
 } rmr_svg_pages;
 
 /* Releases every page and the array, then zeroes pages; null is a no-op. */

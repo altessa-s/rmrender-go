@@ -13,8 +13,8 @@
  * https://learn.microsoft.com/en-us/typography/opentype/spec/otvarcommonformats
  */
 typedef struct {
-  const uint8_t* data;
-  size_t size;
+  const uint8_t* data; /* The table bytes. */
+  size_t size;         /* Length of the table. */
 } rmr_ot_bytes;
 
 /* True when n bytes at offset at fit within b, false on a range that

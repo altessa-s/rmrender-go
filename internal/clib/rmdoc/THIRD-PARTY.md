@@ -8,7 +8,7 @@
   when linking static libraries.
 * `src/rmd_unicode_data.h`: generated Unicode 16.0.0 canonical decomposition,
   combining-class and format-category tables. See `UNICODE-LICENSE.txt` and
-  `scripts/generate-unicode.py`. The UTF-8/NFD implementation is shared with
+  `tools/generate_unicode.py`. The UTF-8/NFD implementation is shared with
   the MIT-licensed [rmmarks-lib](https://github.com/altessa-s/rmmarks-lib) and
   compiled here with no package dependency.
 * `tests/fixtures.h` and `tests/fuzz-seeds`: generated original test payloads,

@@ -33,6 +33,7 @@ func imagePlaced() ([]byte, error) {
 		rmlines.DefaultPoint(600, 400),
 		rmlines.DefaultPoint(900, 300),
 	}
+
 	return rmlines.Write(&rmlines.Draft{
 		Author:  [16]byte{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16},
 		Sheet:   rmlines.Sheet{ScreenWidth: 1404, ScreenHeight: 1872, CanvasWidth: 1404, CanvasHeight: 1872},
@@ -46,16 +47,19 @@ func imagePlaced() ([]byte, error) {
 	})
 }
 
+// main writes each authored page into the directory named on the command line, and exits with status 2 without it.
 func main() {
 	if len(os.Args) != 2 {
 		fmt.Fprintln(os.Stderr, "usage: authored <directory>")
 		os.Exit(2)
 	}
+
 	for name, page := range pages {
 		data, err := page()
 		if err == nil {
 			err = os.WriteFile(filepath.Join(os.Args[1], name), data, 0o644)
 		}
+
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "%s: %v\n", name, err)
 			os.Exit(1)

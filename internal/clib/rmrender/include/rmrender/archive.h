@@ -9,6 +9,7 @@
 #include "document.h"
 #include "rmlines.h"
 
+/* An opened archive document: its pages, templates and images. */
 typedef struct rmr_archive_document rmr_archive_document;
 
 /* Borrow an unpacked RMDoc archive. Archive bytes/names must remain unchanged

@@ -99,6 +99,7 @@ static rm_wid loose_stroke_id(size_t number) {
  * chain into ties — which the format resolves by identifier, so the marks
  * would come back in an order nobody wrote. */
 typedef struct mark_ids {
+  /* The mark's tree node, its item and its stroke. */
   rm_wid node, item, stroke;
 
   /* The stamps of the anchor and of the three fields beside it. Each is an
@@ -129,7 +130,9 @@ static mark_ids mark_ids_of(size_t number) {
  * `anchor_origin_x`, is stamped with the node's own id: that is what a tablet
  * page carries, not a fresh counter. */
 typedef struct image_ids {
+  /* The image's item and the stamps of its key and name fields. */
   rm_wid item, key_stamp, name_stamp;
+  /* The image's node, group item and the anchor field stamps. */
   rm_wid node, group_item, anchor, type, threshold;
 } image_ids;
 
@@ -149,6 +152,7 @@ static image_ids image_ids_of(size_t number) {
   };
 }
 
+/* Build a draft column from a text column preset. */
 rm_draft_column rm_draft_column_of(rm_text_column column) {
   return (rm_draft_column){
       .width = rm_text_column_width(column),
@@ -156,11 +160,15 @@ rm_draft_column rm_draft_column_of(rm_text_column column) {
   };
 }
 
+/* Make a draft point at x, y with the default speed, width, direction and
+ * pressure. */
 rm_draft_point rm_draft_point_make(float x, float y) {
   return (rm_draft_point){
       .x = x, .y = y, .speed = 0, .width = 12, .direction = 0, .pressure = 6};
 }
 
+/* Make a draft stroke with the tool's default thickness and the given points.
+ */
 rm_draft_stroke rm_draft_stroke_make(rm_pen_tool tool, rm_pen_color color,
                                      const rm_draft_point* points,
                                      size_t point_count) {
@@ -177,6 +185,7 @@ rm_draft_stroke rm_draft_stroke_make(rm_pen_tool tool, rm_pen_color color,
 /* How many Unicode scalars `text` holds, nought for a null string. */
 static size_t scalar_count(const char* text) {
   if (text == nullptr) return 0;
+
   return rm_utf8_scalar_count(text, strlen(text));
 }
 
@@ -201,6 +210,7 @@ static void marks_author_derived_from(const uint8_t author[16],
   memcpy(out, author, 16);
   out[15] ^= 0x01u;
   uint8_t zero[16] = {0};
+
   if (memcmp(out, zero, 16) == 0) out[15] = 0x02u;
 }
 
@@ -232,8 +242,11 @@ static void group_item_block(rm_buf* out, rm_wid node, rm_wid item,
 /* The identifier a mark or an anchored image hangs on, and how the tablet
  * describes that kind of anchor: a character, or a boundary between lines. */
 typedef struct anchor_spec {
+  /* The identifier of the anchor. */
   rm_wid id;
+  /* The anchor type the tablet writes. */
   uint8_t type;
+  /* The anchor threshold the tablet writes. */
   float threshold;
 } anchor_spec;
 
@@ -245,6 +258,7 @@ static bool anchor_spec_of(rm_draft_anchor anchor, const rm_wid* characters,
     case RM_ANCHOR_FIRST_CHARACTER:
       if (anchor.paragraph < 0 || (size_t)anchor.paragraph >= count)
         return false;
+
       *out = (anchor_spec){
           .id = characters[anchor.paragraph], .type = 1, .threshold = 0};
       return true;
@@ -262,12 +276,14 @@ static bool anchor_spec_of(rm_draft_anchor anchor, const rm_wid* characters,
                            .threshold = LINE_ANCHOR_THRESHOLD};
       return true;
   }
+
   return false;
 }
 
 /* The stamps of the four anchor fields of one group — each an identifier of
  * its own, as they are on a page the tablet wrote. */
 typedef struct anchor_stamps {
+  /* Stamps of the anchor, type, threshold and origin fields. */
   rm_wid anchor, type, threshold, origin;
 } anchor_stamps;
 
@@ -379,6 +395,7 @@ static void authors_block(rm_buf* out, const uint8_t author[16],
     rm_write_u16(out, DRAFT_MARKS_AUTHOR);
     rm_buf_end_subblock(out, entry);
   }
+
   rm_subblock_mark entry = rm_buf_begin_subblock(out, 0);
   rm_write_varuint(out, 16);
   rm_buf_append(out, author, 16);
@@ -507,6 +524,7 @@ static void attachment_map_block(rm_buf* out, const rm_draft_image* images,
                                  size_t count) {
   rm_subblock_mark list = rm_buf_begin_subblock(out, 1);
   rm_write_varuint(out, (uint64_t)count);
+
   for (size_t number = 0; number < count; number += 1) {
     rm_subblock_mark entry = rm_buf_begin_subblock(out, 0);
     rm_buf_append(out, images[number].key, 16);
@@ -515,12 +533,14 @@ static void attachment_map_block(rm_buf* out, const rm_draft_image* images,
     rm_write_id(out, 1, image_ids_of(number).name_stamp);
     rm_subblock_mark text = rm_buf_begin_subblock(out, 2);
     char* file = rmi_utf8_repair_alloc(images[number].file);
+
     if (file == nullptr) {
       rmi_buf_fail(out, RM_BUF_ERR_OOM);
     } else {
       rm_write_string(out, file);
       free(file);
     }
+
     rm_buf_end_subblock(out, text);
     rm_buf_end_subblock(out, name);
 
@@ -528,6 +548,7 @@ static void attachment_map_block(rm_buf* out, const rm_draft_image* images,
     rm_write_stamped_block(out, 2, ID_NONE, tail_value, sizeof tail_value);
     rm_buf_end_subblock(out, entry);
   }
+
   rm_buf_end_subblock(out, list);
 }
 
@@ -581,12 +602,15 @@ static void image_item(rm_buf* out, const rm_draft_image* image, image_ids ids,
     rm_write_f32(out, (float)corners[i].u);
     rm_write_f32(out, (float)corners[i].v);
   }
+
   rm_buf_end_subblock(out, vertices);
 
   rm_subblock_mark indices = rm_buf_begin_subblock(out, 4);
   rm_write_varuint(out, 6);
   static constexpr uint32_t quad[6] = {0, 1, 2, 2, 3, 0};
+
   for (size_t i = 0; i < 6; i += 1) rm_write_u32(out, quad[i]);
+
   rm_buf_end_subblock(out, indices);
   rm_buf_end_subblock(out, value);
 }
@@ -601,8 +625,11 @@ static void image_item(rm_buf* out, const rm_draft_image* image, image_ids ids,
  * which `0x0A` has to declare, and the identifier of the first character of
  * each paragraph, which is what an anchored stroke names. */
 typedef struct text_writer {
+  /* Buffer the text records are appended to. */
   rm_buf* items;
+  /* Number of records written. */
   size_t records;
+  /* Next counter to hand out. */
   uint64_t counter;
 
   /* Two different tails: `chain_tail` is the last text record of the CRDT
@@ -610,9 +637,13 @@ typedef struct text_writer {
    * chain and do not move it); `last_newline` is the newline character that
    * keys the next paragraph's style record. */
   rm_wid chain_tail;
+  /* The newline character that keys the next paragraph's style. */
   rm_wid last_newline;
+  /* Counts of what the text holds. */
   rm_text_counts stats;
+  /* Total number of characters written. */
   size_t total_scalars;
+  /* Next counter for the face marks. */
   uint64_t mark_counter;
 } text_writer;
 
@@ -620,10 +651,12 @@ typedef struct text_writer {
  * record before it, and the chain tail and counters advanced past it. */
 static void append_record(text_writer* state, const char* raw) {
   char* text = rmi_utf8_repair_alloc(raw);
+
   if (text == nullptr) {
     rmi_buf_fail(state->items, RM_BUF_ERR_OOM);
     return;
   }
+
   rm_subblock_mark row = rm_buf_begin_subblock(state->items, 0);
   rm_write_id(state->items, 2, wid(DRAFT_AUTHOR, state->counter));
   rm_write_id(state->items, 3, state->chain_tail);
@@ -677,8 +710,12 @@ static rm_wid append_mark(text_writer* state, uint32_t mark, rm_wid left,
   return id;
 }
 
+/* What a text block writer returns: the bytes, the counts and the paragraph
+ * starts. */
 typedef struct text_block_result {
+  /* The encoded text block. */
   rm_buf bytes;
+  /* Counts of what the text holds. */
   rm_text_counts stats;
 
   /* The identifier of each paragraph's first character; one entry per
@@ -695,10 +732,14 @@ static rm_status text_block(const rm_draft_paragraph* paragraphs, size_t count,
                             text_block_result* out) {
   size_t total_records = 0;
   size_t style_count = 0;
+
   for (size_t index = 0; index < count; index += 1) {
     const rm_draft_paragraph* paragraph = &paragraphs[index];
+
     if (paragraph->has_style) style_count += 1;
+
     total_records += 1;
+
     if (paragraph->text != nullptr && paragraph->text[0] != '\0') {
       if (paragraph->italic) total_records += 2;
       if (paragraph->bold) total_records += 2;
@@ -724,6 +765,7 @@ static rm_status text_block(const rm_draft_paragraph* paragraphs, size_t count,
   /* The style records, in the order the paragraphs carry them. */
   size_t* styled = calloc(count == 0 ? 1 : count, sizeof *styled);
   rm_wid* style_keys = calloc(count == 0 ? 1 : count, sizeof *style_keys);
+
   if (first_characters == nullptr || styled == nullptr ||
       style_keys == nullptr) {
     free(first_characters);
@@ -731,6 +773,7 @@ static rm_status text_block(const rm_draft_paragraph* paragraphs, size_t count,
     free(style_keys);
     return RM_ERR_OUT_OF_MEMORY;
   }
+
   size_t style_i = 0;
 
   rm_write_id(&out->bytes, 1, ID_TEXT);
@@ -748,6 +791,7 @@ static rm_status text_block(const rm_draft_paragraph* paragraphs, size_t count,
     /* The style is keyed by the newline that ends the paragraph before; the
      * first paragraph is keyed by the start sentinel. */
     rm_wid key = index == 0 ? ID_NONE : state.last_newline;
+
     if (paragraph->has_style) {
       style_keys[style_i] = key;
       styled[style_i] = index;
@@ -769,6 +813,7 @@ static rm_status text_block(const rm_draft_paragraph* paragraphs, size_t count,
      * italic first, bold chained onto it, the tablet's order. */
     rm_wid text_id = wid(DRAFT_AUTHOR, state.counter);
     rm_wid opener = state.chain_tail;
+
     if (paragraph->italic)
       opener = append_mark(&state, 3, state.chain_tail, text_id);
     if (paragraph->bold) (void)append_mark(&state, 1, opener, text_id);
@@ -788,17 +833,20 @@ static rm_status text_block(const rm_draft_paragraph* paragraphs, size_t count,
     } else if (paragraph->italic) {
       (void)append_mark(&state, 4, text_tail, newline_id);
     }
+
     if (!last) {
       append_record(&state, "\n");
       state.last_newline = state.chain_tail;
     }
   }
+
   rm_buf_end_subblock(&out->bytes, item_list);
   rm_buf_end_subblock(&out->bytes, item_container);
 
   rm_subblock_mark style_list = rm_buf_begin_subblock(&out->bytes, 2);
   rm_subblock_mark style_rows = rm_buf_begin_subblock(&out->bytes, 1);
   rm_write_varuint(&out->bytes, (uint64_t)style_count);
+
   for (size_t i = 0; i < style_count; i += 1) {
     const rm_draft_paragraph* paragraph = &paragraphs[styled[i]];
     rm_write_bare_id(&out->bytes, style_keys[i]);
@@ -806,16 +854,20 @@ static rm_status text_block(const rm_draft_paragraph* paragraphs, size_t count,
     rm_subblock_mark value = rm_buf_begin_subblock(&out->bytes, 2);
     rm_write_tag(&out->bytes, 1, RM_TAG_BYTE1);
     rm_buf_append_byte(&out->bytes, paragraph->style);
+
     if (paragraph->has_second) {
       rm_write_tag(&out->bytes, 2, RM_TAG_BYTE1);
       rm_buf_append_byte(&out->bytes, paragraph->second);
     }
+
     if (paragraph->has_third) {
       rm_write_tag(&out->bytes, 3, RM_TAG_BYTE4);
       rm_write_u32(&out->bytes, paragraph->third);
     }
+
     rm_buf_end_subblock(&out->bytes, value);
   }
+
   rm_buf_end_subblock(&out->bytes, style_rows);
   rm_buf_end_subblock(&out->bytes, style_list);
   rm_buf_end_subblock(&out->bytes, both);
@@ -850,6 +902,7 @@ static rm_status text_block(const rm_draft_paragraph* paragraphs, size_t count,
     free(first_characters);
     return status;
   }
+
   out->stats = state.stats;
   out->first_characters = first_characters;
   return RM_OK;
@@ -877,6 +930,7 @@ static rm_status check_arrays_are_there(const rm_page_draft* draft,
       {draft->marks, draft->mark_count, "marks"},
       {draft->images, draft->image_count, "images"},
   };
+
   for (size_t i = 0; i < sizeof declared / sizeof *declared; i += 1) {
     if (declared[i].count != 0 && declared[i].items == nullptr) {
       rmi_error_set(out_error, RM_ERR_INVALID_ARGUMENT, 0,
@@ -884,6 +938,7 @@ static rm_status check_arrays_are_there(const rm_page_draft* draft,
       return RM_ERR_INVALID_ARGUMENT;
     }
   }
+
   return RM_OK;
 }
 
@@ -892,9 +947,11 @@ static rm_status check_arrays_are_there(const rm_page_draft* draft,
 static bool draft_emits_face_marks(const rm_page_draft* draft) {
   for (size_t i = 0; i < draft->paragraph_count; i += 1) {
     const rm_draft_paragraph* p = &draft->paragraphs[i];
+
     if ((p->bold || p->italic) && p->text != nullptr && p->text[0] != '\0')
       return true;
   }
+
   return false;
 }
 
@@ -908,14 +965,17 @@ static rm_status validate_stroke_arrays_and_wire(
                   array_name);
     return RM_ERR_INVALID_ARGUMENT;
   }
+
   if (!rmi_line_item_wire_fits(stroke, parent, id, left, right)) {
     rmi_error_set(out_error, RM_ERR_TOO_MANY_TO_NUMBER, 0, (long)index,
                   array_name);
     return RM_ERR_TOO_MANY_TO_NUMBER;
   }
+
   return RM_OK;
 }
 
+/* Check a draft stroke before it is written. */
 static rm_status validate_stroke(const rm_draft_stroke* stroke, size_t index,
                                  const char* array_name, rm_error* out_error) {
   if (stroke->point_count != 0 && stroke->points == nullptr) {
@@ -923,11 +983,13 @@ static rm_status validate_stroke(const rm_draft_stroke* stroke, size_t index,
                   array_name);
     return RM_ERR_INVALID_ARGUMENT;
   }
+
   if (!rmi_pen_tool_valid(stroke->tool)) {
     rmi_error_set(out_error, RM_ERR_INVALID_ARGUMENT, 0, (long)index,
                   "stroke.tool");
     return RM_ERR_INVALID_ARGUMENT;
   }
+
   if (!rmi_stroke_color_valid(stroke->tool, stroke->color, stroke->has_argb)) {
     rmi_error_set(out_error, RM_ERR_INVALID_ARGUMENT, 0, (long)index,
                   "stroke.color");
@@ -940,6 +1002,7 @@ static rm_status validate_stroke(const rm_draft_stroke* stroke, size_t index,
                   "stroke.thickness");
     return RM_ERR_INVALID_ARGUMENT;
   }
+
   for (size_t p = 0; p < stroke->point_count; p += 1) {
     if (!isfinite(stroke->points[p].x) || !isfinite(stroke->points[p].y)) {
       rmi_error_set(out_error, RM_ERR_INVALID_ARGUMENT, 0, (long)index,
@@ -947,6 +1010,7 @@ static rm_status validate_stroke(const rm_draft_stroke* stroke, size_t index,
       return RM_ERR_INVALID_ARGUMENT;
     }
   }
+
   return RM_OK;
 }
 
@@ -965,12 +1029,14 @@ static rm_status check_draft_geometry_and_text(const rm_page_draft* draft,
     rmi_error_set(out_error, RM_ERR_INVALID_ARGUMENT, 0, 0, "author");
     return RM_ERR_INVALID_ARGUMENT;
   }
+
   if (draft_emits_face_marks(draft) && draft->has_marks_author &&
       (memcmp(draft->marks_author, draft->author, 16) == 0 ||
        rmi_uuid_is_nil(draft->marks_author))) {
     rmi_error_set(out_error, RM_ERR_INVALID_ARGUMENT, 0, 0, "marks_author");
     return RM_ERR_INVALID_ARGUMENT;
   }
+
   if (!isfinite(draft->sheet.canvas_width) || draft->sheet.canvas_width < 0.0 ||
       !isfinite(draft->sheet.canvas_height) ||
       draft->sheet.canvas_height < 0.0) {
@@ -982,13 +1048,16 @@ static rm_status check_draft_geometry_and_text(const rm_page_draft* draft,
     rmi_error_set(out_error, RM_ERR_INVALID_ARGUMENT, 0, 0, "column.width");
     return RM_ERR_INVALID_ARGUMENT;
   }
+
   if (draft->column.setting > 2u && draft->column.setting != 4u) {
     rmi_error_set(out_error, RM_ERR_INVALID_ARGUMENT, 0,
                   (long)draft->column.setting, "column.setting");
     return RM_ERR_INVALID_ARGUMENT;
   }
+
   for (size_t i = 0; i < draft->paragraph_count; i += 1) {
     const char* text = draft->paragraphs[i].text;
+
     if (text != nullptr && strchr(text, '\n') != nullptr) {
       rmi_error_set(out_error, RM_ERR_INVALID_ARGUMENT, 0, (long)i,
                     "paragraphs.text");
@@ -999,14 +1068,17 @@ static rm_status check_draft_geometry_and_text(const rm_page_draft* draft,
   for (size_t i = 0; i < draft->stroke_count; i += 1) {
     RM_TRY(validate_stroke(&draft->strokes[i], i, "strokes.points", out_error));
   }
+
   for (size_t i = 0; i < draft->mark_count; i += 1) {
     if (!isfinite(draft->marks[i].pen_origin)) {
       rmi_error_set(out_error, RM_ERR_INVALID_ARGUMENT, 0, (long)i,
                     "marks.pen_origin");
       return RM_ERR_INVALID_ARGUMENT;
     }
+
     RM_TRY(validate_stroke(&draft->marks[i].stroke, i, "marks.stroke.points",
                            out_error));
+
     if ((draft->marks[i].anchor.kind == RM_ANCHOR_FIRST_CHARACTER &&
          (draft->marks[i].anchor.paragraph < 0 ||
           (size_t)draft->marks[i].anchor.paragraph >=
@@ -1023,17 +1095,21 @@ static rm_status check_draft_geometry_and_text(const rm_page_draft* draft,
   rm_keymap seen_keys;
   rm_keymap_init(&seen_keys);
   rm_status img_status = RM_OK;
+
   for (size_t i = 0; i < draft->image_count; i += 1) {
     const rm_draft_image* im = &draft->images[i];
+
     if (im->file == nullptr || im->file[0] == '\0') {
       rmi_error_set(out_error, RM_ERR_INVALID_ARGUMENT, 0, (long)i,
                     "images.file");
       img_status = RM_ERR_INVALID_ARGUMENT;
       break;
     }
+
     double max_x = (double)im->x + (double)im->width;
 
     double max_y = (double)im->y + (double)im->height;
+
     if (!isfinite(im->x) || !isfinite(im->y) || !isfinite(im->width) ||
         !isfinite(im->height) || !isfinite(max_x) || !isfinite(max_y) ||
         fabs(max_x) > (double)FLT_MAX || fabs(max_y) > (double)FLT_MAX ||
@@ -1042,6 +1118,7 @@ static rm_status check_draft_geometry_and_text(const rm_page_draft* draft,
       img_status = RM_ERR_INVALID_ARGUMENT;
       break;
     }
+
     if (im->has_anchor &&
         ((im->anchor.kind == RM_ANCHOR_FIRST_CHARACTER &&
           (im->anchor.paragraph < 0 ||
@@ -1056,6 +1133,7 @@ static rm_status check_draft_geometry_and_text(const rm_page_draft* draft,
     }
 
     uint64_t prev_index;
+
     if (rm_keymap_get(&seen_keys, im->key, &prev_index)) {
       char* a = rmi_utf8_repair_alloc(draft->images[prev_index].file);
       char* b = rmi_utf8_repair_alloc(im->file);
@@ -1063,6 +1141,7 @@ static rm_status check_draft_geometry_and_text(const rm_page_draft* draft,
       bool same = (!alloc_failed && strcmp(a, b) == 0);
       free(a);
       free(b);
+
       if (alloc_failed) {
         rmi_error_set(out_error, RM_ERR_OUT_OF_MEMORY, 0, 0, nullptr);
         img_status = RM_ERR_OUT_OF_MEMORY;
@@ -1075,12 +1154,14 @@ static rm_status check_draft_geometry_and_text(const rm_page_draft* draft,
         img_status = RM_ERR_INVALID_ARGUMENT;
         break;
       }
+
     } else if (!rm_keymap_set(&seen_keys, im->key, i)) {
       rmi_error_set(out_error, RM_ERR_OUT_OF_MEMORY, 0, 0, nullptr);
       img_status = RM_ERR_OUT_OF_MEMORY;
       break;
     }
   }
+
   rm_keymap_free(&seen_keys);
   return img_status;
 }
@@ -1094,11 +1175,13 @@ static rm_status check_item_counts_fit(const rm_page_draft* draft,
                   "marks");
     return RM_ERR_TOO_MANY_TO_NUMBER;
   }
+
   if (draft->stroke_count > LOOSE_STROKE_LIMIT) {
     rmi_error_set(out_error, RM_ERR_TOO_MANY_TO_NUMBER, 0,
                   (long)LOOSE_STROKE_LIMIT, "strokes");
     return RM_ERR_TOO_MANY_TO_NUMBER;
   }
+
   return RM_OK;
 }
 
@@ -1116,6 +1199,7 @@ static rm_status check_characters_fit(const rm_page_draft* draft,
                   (long)CHARACTER_LIMIT, "characters");
     return RM_ERR_TOO_MANY_TO_NUMBER;
   }
+
   return RM_OK;
 }
 
@@ -1129,6 +1213,7 @@ static rm_status check_characters_fit(const rm_page_draft* draft,
 rm_status rm_write_page(const rm_page_draft* draft, uint8_t** out_bytes,
                         size_t* out_size, rm_error* out_error) {
   if (out_error != nullptr) *out_error = (rm_error){.status = RM_OK};
+
   if (draft == nullptr || out_bytes == nullptr || out_size == nullptr) {
     rmi_error_set(out_error, RM_ERR_INVALID_ARGUMENT, 0, 0, nullptr);
     return RM_ERR_INVALID_ARGUMENT;
@@ -1139,53 +1224,69 @@ rm_status rm_write_page(const rm_page_draft* draft, uint8_t** out_bytes,
    * strokes. Arrays a count promises and does not hand over come first of
    * all; the text cannot be laid out without them. */
   rm_status status = check_arrays_are_there(draft, out_error);
+
   if (status != RM_OK) return status;
 
   /* Step 2: character consumption preflight. */
   size_t total_scalars = 0;
+
   for (size_t i = 0; i < draft->paragraph_count; i += 1) {
     const char* t = draft->paragraphs[i].text;
+
     if (t == nullptr || t[0] == '\0') continue;
+
     size_t n = rmi_utf8_repaired_scalar_count(t, strlen(t));
+
     if (n > SIZE_MAX - total_scalars) {
       total_scalars = SIZE_MAX;
       break;
     }
+
     total_scalars += n;
   }
+
   status = check_characters_fit(draft, total_scalars, out_error);
+
   if (status != RM_OK) return status;
 
   /* Step 3: mark and stroke item counts. */
   status = check_item_counts_fit(draft, out_error);
+
   if (status != RM_OK) return status;
 
   /* Step 4: nested point pointers & wire-size preflight. */
   rm_wid previous = ID_NONE;
+
   for (size_t i = 0; i < draft->stroke_count; i += 1) {
     rm_wid cur = loose_stroke_id(i);
     status = validate_stroke_arrays_and_wire(&draft->strokes[i], i,
                                              "strokes.points", ID_LAYER, cur,
                                              previous, ID_NONE, out_error);
+
     if (status != RM_OK) return status;
+
     previous = cur;
   }
+
   for (size_t i = 0; i < draft->mark_count; i += 1) {
     mark_ids ids = mark_ids_of(i);
     status = validate_stroke_arrays_and_wire(
         &draft->marks[i].stroke, i, "marks.stroke.points", ids.node, ids.stroke,
         ID_NONE, ID_NONE, out_error);
+
     if (status != RM_OK) return status;
   }
 
   /* Step 5: geometry, text, anchor, author, and attachment validation. */
   status = check_draft_geometry_and_text(draft, out_error);
+
   if (status != RM_OK) return status;
 
   /* Step 6: build RootText block. */
   text_block_result text = {0};
   status = text_block(draft->paragraphs, draft->paragraph_count, &draft->sheet,
                       &draft->column, &text);
+
   if (status != RM_OK) {
     rmi_error_set(out_error, status, 0,
                   status == RM_ERR_TOO_MANY_TO_NUMBER
@@ -1205,11 +1306,13 @@ rm_status rm_write_page(const rm_page_draft* draft, uint8_t** out_bytes,
   bool faces_present = draft_emits_face_marks(draft);
   uint8_t marks_author[16];
   const uint8_t* marks = nullptr;
+
   if (faces_present) {
     if (draft->has_marks_author)
       memcpy(marks_author, draft->marks_author, 16);
     else
       marks_author_derived_from(draft->author, marks_author);
+
     marks = marks_author;
   }
 
@@ -1226,6 +1329,7 @@ rm_status rm_write_page(const rm_page_draft* draft, uint8_t** out_bytes,
   } while (0)
 
   EMIT(RM_BLOCK_AUTHOR_IDS, 1, 1, authors_block(&block, draft->author, marks));
+
   EMIT(RM_BLOCK_MIGRATION_INFO, 1, 1, migration_block(&block));
   EMIT(RM_BLOCK_PAGE_INFO, 0, 1, page_info_block(&block, text.stats));
   EMIT(RM_BLOCK_SCENE_INFO, 0, 1,
@@ -1245,9 +1349,11 @@ rm_status rm_write_page(const rm_page_draft* draft, uint8_t** out_bytes,
    * common with the tablet's own file. Marks and anchored images presuppose
    * text: they anchor to it. */
   bool anchored_image = false;
+
   for (size_t i = 0; i < draft->image_count; i += 1) {
     if (draft->images[i].has_anchor) anchored_image = true;
   }
+
   if (draft->paragraph_count != 0 || draft->mark_count != 0 || anchored_image) {
     rm_write_top_block(&file, RM_BLOCK_ROOT_TEXT, 1, 1, text.bytes.bytes,
                        text.bytes.count);
@@ -1264,6 +1370,7 @@ rm_status rm_write_page(const rm_page_draft* draft, uint8_t** out_bytes,
    * written in. They share the chain because they share a parent: both hang
    * on the layer. */
   previous = ID_NONE;
+
   for (size_t number = 0; number < draft->stroke_count; number += 1) {
     block.count = 0;
     rm_write_line_item(&block, &draft->strokes[number], ID_LAYER,
@@ -1290,6 +1397,7 @@ rm_status rm_write_page(const rm_page_draft* draft, uint8_t** out_bytes,
       rm_buf_free(&file);
       goto fail;
     }
+
     anchored_mark_blocks(&file, mark, number, anchor, previous);
     previous = mark_ids_of(number).item;
   }
@@ -1297,6 +1405,7 @@ rm_status rm_write_page(const rm_page_draft* draft, uint8_t** out_bytes,
   for (size_t number = 0; number < draft->image_count; number += 1) {
     const rm_draft_image* image = &draft->images[number];
     image_ids ids = image_ids_of(number);
+
     if (image->has_anchor) {
       anchor_spec anchor;
 
@@ -1343,6 +1452,7 @@ rm_status rm_write_page(const rm_page_draft* draft, uint8_t** out_bytes,
 
   rm_buf_free(&block);
   status = rmi_buf_status(&file);
+
   if (status != RM_OK) {
     rm_buf_free(&file);
     rmi_error_set(out_error, status, 0, 0, nullptr);
@@ -1355,6 +1465,7 @@ rm_status rm_write_page(const rm_page_draft* draft, uint8_t** out_bytes,
     rmi_error_set(out_error, status, 0, 0, nullptr);
     goto fail;
   }
+
   rm_buf_free(&text.bytes);
   free(text.first_characters);
   return RM_OK;
@@ -1365,4 +1476,5 @@ fail:
   return status;
 }
 
+/* Free a byte buffer returned by this library. */
 void rm_bytes_free(uint8_t* bytes) { free(bytes); }

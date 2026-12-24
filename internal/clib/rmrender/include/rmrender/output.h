@@ -6,9 +6,10 @@
 #define RMR_OUTPUT_H
 #include "backend.h"
 
+/* A bitmap of pixel rows with its size and row stride. */
 typedef struct {
-  uint8_t* pixels;
-  size_t width, height, stride;
+  uint8_t* pixels; /* Premultiplied RGBA8 pixels, first row at top. */
+  size_t width, height, stride; /* Size in pixels and row stride in bytes. */
 } rmr_bitmap;
 
 /* Premultiplied RGBA8, tightly packed, first row at top. */
@@ -23,8 +24,8 @@ RMR_API void rmr_bitmap_free(rmr_bitmap* bitmap);
  * Translucent ink is grouped either way. The Apple backend always draws the
  * MASK way; it accepts both values. */
 typedef enum rmr_pdf_grain : uint32_t {
-  RMR_PDF_GRAIN_MASK,
-  RMR_PDF_GRAIN_GROUP
+  RMR_PDF_GRAIN_MASK, /* Grain is a stencil mask clipped to the stroke. */
+  RMR_PDF_GRAIN_GROUP /* Each grained stroke is a transparency group. */
 } rmr_pdf_grain;
 
 /* What a document export does with an unreadable page: a page whose .rm file
@@ -46,9 +47,9 @@ typedef enum rmr_pdf_grain : uint32_t {
  * marks. The label needs the export's fonts; without them the export fails as
  * a page of typed text does. SVG pages carry it as glyph outlines. */
 typedef enum rmr_unreadable_policy : uint32_t {
-  RMR_UNREADABLE_STRICT,
-  RMR_UNREADABLE_BLANK,
-  RMR_UNREADABLE_PLACEHOLDER
+  RMR_UNREADABLE_STRICT,     /* Fail the export when a page cannot be read. */
+  RMR_UNREADABLE_BLANK,      /* Leave the page blank. */
+  RMR_UNREADABLE_PLACEHOLDER /* Draw a placeholder in place of the page. */
 } rmr_unreadable_policy;
 
 /* Told of an unreadable page by a document export: page is its zero-based
@@ -71,10 +72,11 @@ typedef void (*rmr_progress_fn)(void* context, size_t completed, size_t total);
  * added after them their default; a wrong abi_version, a struct_size smaller
  * than this first version or an unknown value returns INVALID_ARGUMENT. */
 #define RMR_PDF_OPTIONS_ABI 1u
+/* Options of PDF output, with the ABI version first. */
 typedef struct {
-  uint32_t abi_version;
-  size_t struct_size;
-  rmr_pdf_grain grain;
+  uint32_t abi_version; /* ABI version of this struct. */
+  size_t struct_size;   /* Size of this struct as the caller built it. */
+  rmr_pdf_grain grain;  /* How grained ink is drawn. */
   /* Read when struct_size covers it. 0, the default, writes ink paths at full
    * precision, exactly as CoreGraphics would. 1 to 6 round the Apple backend's
    * ink path coordinates to that many decimal places of a point (stroke
@@ -90,8 +92,8 @@ typedef struct {
    * on_unreadable is not null, whom they tell of each, with
    * unreadable_context. */
   rmr_unreadable_policy unreadable;
-  rmr_unreadable_fn on_unreadable;
-  void* unreadable_context;
+  rmr_unreadable_fn on_unreadable; /* Called for a page that cannot be read. */
+  void* unreadable_context;        /* Context passed to on_unreadable. */
   /* Document exports only (all PDF modes, buffer or output, and SVG): called
    * with (0, total) before any page is drawn, then once after each completed
    * page, with completed increasing through total. Completed means settled:
@@ -137,11 +139,13 @@ RMR_API rmr_pdf_options rmr_pdf_options_default(void);
  * inputs and intermediates it bounds stay bounded by it: raise it to write
  * larger files. */
 #define RMR_OUTPUT_ABI 1u
+/* A streaming output: the callbacks that receive the rendered bytes. */
 typedef struct {
-  uint32_t abi_version;
-  size_t struct_size;
+  uint32_t abi_version; /* ABI version of this struct. */
+  size_t struct_size;   /* Size of this struct as the caller built it. */
+  /* Receives the next bytes of the output. */
   rmr_status (*write)(void* context, const uint8_t* bytes, size_t size);
-  void* context;
+  void* context; /* Context passed to write. */
 } rmr_output;
 
 #endif

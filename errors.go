@@ -10,6 +10,7 @@ package rmrender
 import "C"
 
 import (
+	"math"
 	"strconv"
 	"strings"
 )
@@ -123,8 +124,13 @@ type UnreadablePageError struct {
 	ID string
 }
 
-// Error names the page.
+// Error names the page. A nil *UnreadablePageError reads
+// "rmrender: <nil>".
 func (e *UnreadablePageError) Error() string {
+	if e == nil {
+		return "rmrender: <nil>"
+	}
+
 	return "page " + strconv.Itoa(e.Page) + " (" + e.ID + ") does not parse"
 }
 
@@ -135,7 +141,7 @@ func cError(status C.rmr_status, cerr *C.rmr_error) *Error {
 		Status:  Status(status),
 		Message: C.GoString(&cerr.message[0]),
 	}
-	if uint64(cerr.index) <= uint64(maxInt) {
+	if uint64(cerr.index) <= uint64(math.MaxInt) {
 		e.Index = int(cerr.index)
 	}
 	return e
@@ -146,9 +152,9 @@ func errInvalid(message string) error {
 	return &Error{Status: StatusInvalidArgument, Message: message}
 }
 
-// errTooLarge answers a size C states and a Go int cannot hold. No Go value
-// of that size can be allocated, so it is reported the way a failed
-// allocation is.
+// errTooLarge answers a count or a length C states and a Go int cannot hold.
+// No Go value of that size can be allocated, so it is reported the way a
+// failed allocation is.
 func errTooLarge(what string) error {
 	return &Error{Status: StatusOutOfMemory, Message: what + " too large for a Go int"}
 }

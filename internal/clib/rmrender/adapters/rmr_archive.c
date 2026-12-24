@@ -8,14 +8,19 @@
 #include <stdlib.h>
 #include <string.h>
 
+/* An opened archive document with its page list and the resources it owns. */
 struct rmr_archive_document {
+  /* The archive the document reads its files from. */
   const rmd_archive* archive;
+  /* The decoded page layout of the .content file. */
   rmr_document_layout* layout;
-  rmr_document_page* pages;
+  rmr_document_page* pages; /* The pages in display order. */
+  /* Archive file index of each page, SIZE_MAX if it has none; page count. */
   size_t *files, count;
+  /* Document id and the string storage that the page records point into. */
   char *id, *strings;
-  rmr_limits limits;
-  rmr_asset_view pdf;
+  rmr_limits limits;  /* The limits every read and parse runs under. */
+  rmr_asset_view pdf; /* The source PDF of the document, if it has one. */
 };
 
 /* Fill *e (if given) with status s and message m, and return s. */
@@ -24,14 +29,18 @@ static rmr_status fail(rmr_error* e, rmr_status s, const char* m) {
     *e = (rmr_error){.code = s};
     snprintf(e->message, sizeof e->message, "%s", m);
   }
+
   return s;
 }
 
 /* The portion of name after its last '/', or all of it if there is none. */
 static rmd_str filename(rmd_str name) {
   size_t start = 0;
+
   for (size_t i = 0; i < name.length; i++)
+
     if (name.bytes[i] == '/') start = i + 1;
+
   return (rmd_str){name.bytes + start, name.length - start};
 }
 
@@ -51,8 +60,10 @@ static bool belongs(rmd_str name, const char* id) {
   return same(rmd_document_id(name), id);
 }
 
+/* A page file found in the archive, with its page index and archive entry. */
 typedef struct {
-  size_t index;
+  size_t index; /* Position of the file in the archive. */
+  /* The file's full name and its name without the extension. */
   rmd_str name, base;
   size_t run;  /* Position of the first file with this base, by base order. */
   size_t last; /* At a run's first file: the run's last archive index. */
@@ -89,17 +100,22 @@ static bool run(page_file* files, size_t found, const char* id, size_t limit,
                 size_t* work, page_file** out) {
   rmd_str key = {id, strlen(id)};
   size_t low = 0, high = found;
+
   while (low < high) {
     if (key.length + 1 > limit - *work) return false;
+
     *work += key.length + 1;
     size_t middle = low + (high - low) / 2;
+
     if (order(files[middle].base, key) < 0)
       low = middle + 1;
     else
       high = middle;
   }
+
   if (low < found && key.length + 1 > limit - *work) return false;
   if (low < found) *work += key.length + 1;
+
   *out = low < found && !order(files[low].base, key) ? &files[low] : nullptr;
   return true;
 }
@@ -107,13 +123,16 @@ static bool run(page_file* files, size_t found, const char* id, size_t limit,
 /* Units charged for sorting n entries: n*ceil(log2 n) comparisons. */
 static size_t sorting(size_t n) {
   size_t depth = 0;
+
   while (depth < 64 && ((size_t)1 << depth) < n) depth++;
+
   return n * depth;
 }
 
 /* Adds units to *work; false, leaving it unchanged, past limit. */
 static bool charge(size_t units, size_t limit, size_t* work) {
   if (units > limit - *work) return false;
+
   *work += units;
   return true;
 }
@@ -130,6 +149,8 @@ void rmr_archive_document_free(rmr_archive_document* d) {
   }
 }
 
+/* Creates a document view over an archive, optionally reading the page
+ * contents. */
 rmr_status rmr_archive_document_create(const rmd_archive* archive,
                                        const char* id, bool recover,
                                        const rmr_limits* given,
@@ -140,14 +161,17 @@ rmr_status rmr_archive_document_create(const rmd_archive* archive,
 
   rmr_limits l = given ? *given : rmr_limits_default();
   size_t id_length = strlen(id);
+
   if (sizeof(rmr_archive_document) > l.maximum_plan_bytes ||
       id_length >= l.maximum_plan_bytes - sizeof(rmr_archive_document) ||
       archive->count > (l.maximum_plan_bytes - sizeof(rmr_archive_document) -
                         id_length - 1) /
                            (sizeof(page_file) + sizeof(page_file*)))
     return fail(e, RMR_ERR_LIMIT, "archive index memory limit");
+
   size_t base_bytes = sizeof(rmr_archive_document) + id_length + 1 +
                       archive->count * (sizeof(page_file) + sizeof(page_file*));
+
   if (archive->count > l.maximum_elements ||
       archive->count > l.maximum_plan_bytes / sizeof(page_file) ||
       id_length >= l.maximum_plan_bytes)
@@ -158,6 +182,7 @@ rmr_status rmr_archive_document_create(const rmd_archive* archive,
       archive->count ? calloc(archive->count, sizeof *files) : nullptr;
   page_file** named =
       archive->count ? calloc(archive->count, sizeof *named) : nullptr;
+
   if (!d || (archive->count && (!files || !named))) {
     free(d);
     free(files);
@@ -168,31 +193,40 @@ rmr_status rmr_archive_document_create(const rmd_archive* archive,
   d->archive = archive;
   d->limits = l;
   d->id = malloc(id_length + 1);
+
   if (!d->id) {
     free(files);
     free(named);
     rmr_archive_document_free(d);
     return fail(e, RMR_ERR_OUT_OF_MEMORY, "document ID allocation failed");
   }
+
   memcpy(d->id, id, id_length + 1);
 
   size_t found = 0, strings = 0, work = archive->count;
   const rmd_file* content = nullptr;
   rmr_status status = RMR_OK;
+
   for (size_t i = 0; i < archive->count; i++) {
     const rmd_file* f = &archive->files[i];
+
     if ((!f->name.bytes && f->name.length) ||
         (!f->data.bytes && f->data.size)) {
       status = fail(e, RMR_ERR_INVALID_ARGUMENT, "invalid archive file entry");
       goto done;
     }
+
     if (f->name.length > l.maximum_elements - work) {
       status = fail(e, RMR_ERR_LIMIT, "archive name work limit");
       goto done;
     }
+
     work += f->name.length;
+
     if (!f->name.bytes || !belongs(f->name, id)) continue;
+
     rmd_str name = filename(f->name);
+
     if (suffix(name, ".content") && !content)
       content = f;
     else if (suffix(name, ".pdf") && !d->pdf.bytes)
@@ -202,6 +236,7 @@ rmr_status rmr_archive_document_create(const rmd_archive* archive,
         status = fail(e, RMR_ERR_LIMIT, "archive page name memory limit");
         goto done;
       }
+
       strings += name.length; /* Includes room for NUL after removing .rm. */
       files[found++] = (page_file){
           .index = i, .name = f->name, .base = {name.bytes, name.length - 3}};
@@ -214,11 +249,13 @@ rmr_status rmr_archive_document_create(const rmd_archive* archive,
     status = rmr_document_layout_decode((const char*)content->data.bytes,
                                         content->data.size, &metadata_limits,
                                         &d->layout, e);
+
     if (status != RMR_OK) goto done;
   }
 
   size_t listed = rmr_document_layout_count(d->layout),
          deleted = rmr_document_layout_deleted_count(d->layout);
+
   if (listed > l.maximum_draws) {
     status = fail(e, RMR_ERR_LIMIT, "page count limit");
     goto done;
@@ -227,11 +264,16 @@ rmr_status rmr_archive_document_create(const rmd_archive* archive,
   bool recover_files = recover || (!listed && !deleted);
   /* A blob for a listed page occupies the same slot as its metadata. */
   size_t extra = recover_files ? found : 0;
+
   if (extra > l.maximum_draws - listed) extra = l.maximum_draws - listed;
+
   size_t capacity = listed + extra;
+
   if (!recover_files) strings = 0;
+
   size_t available =
       l.maximum_plan_bytes - base_bytes - rmr_document_layout_bytes(d->layout);
+
   if (capacity > available / (sizeof *d->pages + sizeof *d->files) ||
       strings > available - capacity * (sizeof *d->pages + sizeof *d->files)) {
     status = fail(e, RMR_ERR_LIMIT, "archive page memory limit");
@@ -241,6 +283,7 @@ rmr_status rmr_archive_document_create(const rmd_archive* archive,
   d->pages = capacity ? calloc(capacity, sizeof *d->pages) : nullptr;
   d->files = capacity ? calloc(capacity, sizeof *d->files) : nullptr;
   d->strings = strings ? malloc(strings) : nullptr;
+
   if ((capacity && (!d->pages || !d->files)) || (strings && !d->strings)) {
     status = fail(e, RMR_ERR_OUT_OF_MEMORY, "archive page allocation failed");
     goto done;
@@ -256,7 +299,9 @@ rmr_status rmr_archive_document_create(const rmd_archive* archive,
     status = fail(e, RMR_ERR_LIMIT, "page match work limit");
     goto done;
   }
+
   if (found > 1) qsort(files, found, sizeof *files, by_base);
+
   for (size_t i = 0; i < found; i++) {
     bool first = !i || order(files[i - 1].base, files[i].base);
     files[i].run = first ? i : files[i - 1].run;
@@ -266,40 +311,52 @@ rmr_status rmr_archive_document_create(const rmd_archive* archive,
   for (size_t i = 0; i < listed; i++) {
     d->pages[d->count] = *rmr_document_layout_page(d->layout, i);
     page_file* match = nullptr;
+
     if (!run(files, found, d->pages[d->count].id, l.maximum_elements, &work,
              &match)) {
       status = fail(e, RMR_ERR_LIMIT, "page match work limit");
       goto done;
     }
+
     d->files[d->count++] = match ? match->last : SIZE_MAX;
+
     if (match) match->taken = true;
   }
 
   size_t at = 0;
+
   if (recover_files && found) {
     if (!charge(sorting(found), l.maximum_elements, &work)) {
       status = fail(e, RMR_ERR_LIMIT, "page recovery work limit");
       goto done;
     }
+
     for (size_t i = 0; i < deleted; i++) {
       const char* page = rmr_document_layout_deleted(d->layout, i);
       page_file* taken = nullptr;
+
       if (!run(files, found, page, l.maximum_elements, &work, &taken)) {
         status = fail(e, RMR_ERR_LIMIT, "page recovery work limit");
         goto done;
       }
+
       if (taken) taken->taken = true;
     }
 
     for (size_t i = 0; i < found; i++) named[i] = &files[i];
+
     if (found > 1) qsort(named, found, sizeof *named, by_name);
+
     for (size_t i = 0; i < found; i++) {
       const page_file* f = named[i];
+
       if (files[f->run].taken) continue;
+
       if (d->count == capacity) {
         status = fail(e, RMR_ERR_LIMIT, "page count limit");
         goto done;
       }
+
       char* name = d->strings + at;
       memcpy(name, f->base.bytes, f->base.length);
       name[f->base.length] = 0;
@@ -309,10 +366,12 @@ rmr_status rmr_archive_document_create(const rmd_archive* archive,
       /* Later files with this page ID as base are taken; a base holding a
        * NUL byte names the page only up to it. */
       page_file* taken = nullptr;
+
       if (!run(files, found, name, l.maximum_elements, &work, &taken)) {
         status = fail(e, RMR_ERR_LIMIT, "page recovery work limit");
         goto done;
       }
+
       if (taken) taken->taken = true;
     }
   }
@@ -322,6 +381,7 @@ done:
    * own limit, and the layout decoder reports its own (e.g. JSON work). */
   free(files);
   free(named);
+
   if (status != RMR_OK) {
     rmr_archive_document_free(d);
     return status;
@@ -367,8 +427,10 @@ static rmr_status parse(const rmr_archive_document* d, size_t i,
   rm_page* page = nullptr;
   rm_error parse_error = {0};
   rm_status status = rm_parse_page(bytes, size, &page, &parse_error);
+
   if (status != RM_OK) {
     rmr_status reason = RMR_ERR_BACKEND;
+
     if (status == RM_ERR_OUT_OF_MEMORY) reason = RMR_ERR_OUT_OF_MEMORY;
     if (status == RM_ERR_UNSUPPORTED_VERSION) reason = RMR_ERR_UNSUPPORTED;
 #if RMLINES_VERSION_MAJOR > 1 || RMLINES_VERSION_MINOR >= 2
@@ -380,6 +442,7 @@ static rmr_status parse(const rmr_archive_document* d, size_t i,
   }
 
   status = rm_page_set_template(page, d->pages[i].template_name);
+
   if (status != RM_OK) {
     rm_page_free(page);
     return fail(e, RMR_ERR_OUT_OF_MEMORY, "template name allocation failed");
@@ -389,6 +452,7 @@ static rmr_status parse(const rmr_archive_document* d, size_t i,
   return RMR_OK;
 }
 
+/* Parses page i of the document into an rm_page without caching it. */
 rmr_status rmr_archive_document_parse_page(const rmr_archive_document* d,
                                            size_t i, rm_page** out,
                                            rmr_error* e) {
@@ -396,48 +460,65 @@ rmr_status rmr_archive_document_parse_page(const rmr_archive_document* d,
     return fail(e, RMR_ERR_INVALID_ARGUMENT, "archive page index out of range");
   if (d->files[i] == SIZE_MAX)
     return parse(d, i, (const uint8_t*)RM_HEADER, RM_HEADER_LENGTH, out, e);
+
   rmd_bytes data = d->archive->files[d->files[i]].data;
   return parse(d, i, data.bytes, data.size, out, e);
 }
 
+/* Returns page i of the document, reading and parsing it on first use. */
 rmr_status rmr_archive_document_read_page(const rmr_archive_document* d,
                                           size_t i, rm_page** out,
                                           rmr_status* unreadable,
                                           rmr_error* e) {
   if (!d || i >= d->count || !out || !unreadable)
     return fail(e, RMR_ERR_INVALID_ARGUMENT, "archive page index out of range");
+
   rmr_error parsing = {0};
   rmr_status status = rmr_archive_document_parse_page(d, i, out, &parsing);
+
   /* Only the parser's own refusals are the page's; a template name that
    * cannot be stored fails with OUT_OF_MEMORY, never these. */
   if (status != RMR_ERR_BACKEND && status != RMR_ERR_UNSUPPORTED) {
     if (status != RMR_OK && e) *e = parsing;
     if (status == RMR_OK) *unreadable = RMR_OK;
+
     return status;
   }
+
   rmr_status blank =
       parse(d, i, (const uint8_t*)RM_HEADER, RM_HEADER_LENGTH, out, e);
+
   if (blank == RMR_OK) *unreadable = status;
+
   return blank;
 }
 
+/* Resolves an image file named by a page to its decoded asset view. */
 rmr_status rmr_archive_document_image(void* context, rm_str file,
                                       rmr_asset_view* out) {
   const rmr_archive_document* d = context;
+
   if (!d || !out || (!file.bytes && file.length))
     return RMR_ERR_INVALID_ARGUMENT;
 
   size_t work = 0;
+
   for (size_t i = 0; i < d->archive->count; i++) {
     const rmd_file* f = &d->archive->files[i];
+
     if (f->name.length > d->limits.maximum_elements - work)
       return RMR_ERR_LIMIT;
+
     work += f->name.length;
+
     if (!belongs(f->name, d->id)) continue;
+
     rmd_str name = filename(f->name);
+
     if (name.length == file.length &&
         !memcmp(name.bytes, file.bytes, file.length)) {
       if (f->data.size > d->limits.maximum_plan_bytes) return RMR_ERR_LIMIT;
+
       *out = (rmr_asset_view){f->data.bytes, f->data.size};
       return RMR_OK;
     }
