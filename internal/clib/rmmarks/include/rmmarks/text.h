@@ -21,6 +21,9 @@ constexpr double RMM_WITHIN_A_LINE = 0.75;
  * out_error is optional. A null array is valid only with count zero.
  * Counts must fit SIZE_MAX / sizeof(element); boxes must be finite with
  * finite extents. Strings must be valid UTF-8. Inputs are never mutated.
+ * A finite box with an edge out of order (x0 > x1 or y0 > y1) is not an
+ * error but marks nothing: such a band selects no text, such a strip owns
+ * no line, and such a piece is left out of its line.
  * Results own copies of all text and arrays; one matching free releases
  * everything, and free(nullptr) is accepted. No result borrows input data.
  * Independent calls share no mutable state and may run concurrently. */

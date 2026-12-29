@@ -322,9 +322,9 @@ static rm_status parse_line_item(rmi_scene* ctx, rm_reader* reader,
    * erasure. */
   *out = item_tombstone(&preamble);
 
-  /* No value means the item was deleted, and that is an everyday matter: on
-   * a long-edited page there is more erased than left. It must not be
-   * treated as an error, otherwise the erased looks lost. */
+  /* An erased stroke has a deleted length and no value, an everyday matter:
+   * on a long-edited page there is more erased than left, and it must not
+   * look lost. A live stroke without a value is reported by check_value. */
   if (!rm_match_tag(reader, 6, RM_TAG_LENGTH4)) return RM_OK;
 
   rm_reader value;
@@ -3326,6 +3326,16 @@ static rm_status apply_visibility(rmi_scene* ctx, const rmi_tree_node* node) {
   return RM_OK;
 }
 
+/* RM_OK unless item came with neither a value nor a deletion. Such an
+ * item keeps its place in the chain, but what it was, `what`, will not be
+ * drawn, so the block is reported as malformed and counted as lost. */
+static rm_status check_value(rmi_scene* ctx, const rmi_scene_item* item,
+                             const char* what) {
+  if (item->kind != ITEM_TOMBSTONE || item->deleted != 0) return RM_OK;
+
+  return malformed(ctx, "%s has neither a value nor a deletion", what);
+}
+
 /* Count the deletion once per stored block. Its length reserves identifiers
  * and may exceed one. */
 static rm_status keep_scene_item(rmi_scene* ctx, rmi_scene_item* item,
@@ -3382,9 +3392,12 @@ static rm_status parse_blocks(rmi_scene* ctx, text_roots* roots,
 
         if (status == RM_OK) {
           RM_TRY(keep_scene_item(ctx, &item, block.start));
-        } else if (status == RM_ERR_OUT_OF_MEMORY) {
-          return RM_ERR_OUT_OF_MEMORY;
-        } else {
+          status = check_value(ctx, &item, "a stroke");
+        }
+
+        if (status == RM_ERR_OUT_OF_MEMORY) return RM_ERR_OUT_OF_MEMORY;
+
+        if (status != RM_OK) {
           ctx->unreadable_strokes += 1;
           ctx_note_failure(ctx, status);
         }
@@ -3425,7 +3438,10 @@ static rm_status parse_blocks(rmi_scene* ctx, text_roots* roots,
 
         if (status == RM_OK) {
           RM_TRY(keep_scene_item(ctx, &item, block.start));
-        } else {
+          status = check_value(ctx, &item, "a group link");
+        }
+
+        if (status != RM_OK) {
           ctx->other_blocks += 1;
           ctx_note_failure(ctx, status);
         }
@@ -3472,7 +3488,10 @@ static rm_status parse_blocks(rmi_scene* ctx, text_roots* roots,
 
         if (status == RM_OK) {
           RM_TRY(keep_scene_item(ctx, &item, block.start));
-        } else {
+          status = check_value(ctx, &item, "an image");
+        }
+
+        if (status != RM_OK) {
           ctx->other_blocks += 1;
           ctx_note_failure(ctx, status);
         }
