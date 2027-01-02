@@ -10,7 +10,7 @@
 #include "export.h"
 #define RMRENDER_VERSION_MAJOR 1
 #define RMRENDER_VERSION_MINOR 6
-#define RMRENDER_VERSION_PATCH 4
+#define RMRENDER_VERSION_PATCH 5
 /* The number of PDF points in one tablet unit. */
 constexpr double RMR_POINTS_PER_UNIT = 0.317180616;
 

@@ -133,6 +133,11 @@ rmr_status rmr_lines_content_bounds_with_text(const rm_page* page, double w,
     }
   }
 
+  /* The lowest edge the ink and images reach, before the text adds its
+   * own, and the edge the text asks for under the ribbon rule. */
+  double ink_y = bounds.y;
+  double text_y = 0;
+
   if (text) {
     if (!isfinite(text->origin_x) || !isfinite(text->origin_y) ||
         !isfinite(text->bottom) ||
@@ -153,10 +158,10 @@ rmr_status rmr_lines_content_bounds_with_text(const rm_page* page, double w,
 
     double bottom = h - text->bottom;
 
-    if (edge == RMR_EDGE_RIBBON)
-      include(&bounds, bounds.x, bottom < -25 ? bottom - 25 : fmax(bottom, 0),
-              0);
-    else if (edge == RMR_EDGE_UNCUT) {
+    if (edge == RMR_EDGE_RIBBON) {
+      text_y = fmin(bottom < -25 ? bottom - 25 : fmax(bottom, 0), 0);
+      include(&bounds, bounds.x, text_y, 0);
+    } else if (edge == RMR_EDGE_UNCUT) {
       if (bottom < 0) include(&bounds, bounds.x, bottom - 25, 0);
 
     } else
@@ -172,14 +177,16 @@ rmr_status rmr_lines_content_bounds_with_text(const rm_page* page, double w,
     bounds.width = side;
   }
 
+  /* Ink past the edge by more than the foot keeps the foot below its
+   * band; nearer the edge its overhang is cut. Either way the text keeps
+   * the edge it asked for: ink close to the sheet does not cut off typed
+   * text that runs past it. */
   if (edge == RMR_EDGE_RIBBON && isfinite(deepest)) {
-    if (deepest < -47) {
-      bounds.y -= 47;
-      bounds.height += 47;
-    } else if (bounds.y < 0) {
-      bounds.height -= -bounds.y;
-      bounds.y = 0;
-    }
+    double floor_y = fmin(deepest < -47 ? ink_y - 47 : 0, text_y);
+    double top = bounds.y + bounds.height;
+
+    bounds.y = floor_y;
+    bounds.height = top - floor_y;
   }
 
   if (edge == RMR_EDGE_UNCUT && deepest < 0) {
@@ -197,7 +204,13 @@ rmr_status rmr_lines_content_bounds_with_text(const rm_page* page, double w,
         bounds.x + bounds.width > w)
       bounds.width -= (bounds.x + bounds.width) - w;
 
-    if (isfinite(highest) && highest <= h && bounds.y + bounds.height > h)
+    /* The top mirrors the bottom: ink above it by more than the foot
+     * keeps the foot above its band, and nearer the top its overhang is
+     * cut. On exports, strokes 26 units above the top end flush against
+     * it, and a stroke 403 units above grows the sheet by 453. */
+    if (isfinite(highest) && highest > h + 47)
+      bounds.height += 47;
+    else if (bounds.y + bounds.height > h)
       bounds.height -= (bounds.y + bounds.height) - h;
   }
 
