@@ -133,14 +133,31 @@ static size_t find_key(const key_index* keys, size_t count, size_t key) {
   return SIZE_MAX;
 }
 
-/* Bounding box of every piece in line, which must have at least one. */
-static rmm_page_box span(rmm_line line) {
-  rmm_page_box box = line.pieces[0].box;
+/* True if box's edges are in order. An inverted box marks nothing: a band
+ * or strip frame with one selects nothing, and a word with one is left out
+ * of its line. */
+static bool ordered(rmm_page_box box) {
+  return box.x0 <= box.x1 && box.y0 <= box.y1;
+}
 
-  for (size_t i = 1; i < line.count; i += 1)
-    box = rmm_box_union(box, line.pieces[i].box);
+/* Writes the bounding box of line's ordered pieces to *out; returns false,
+ * leaving *out alone, when the line has none. */
+static bool span(rmm_line line, rmm_page_box* out) {
+  bool found = false;
+  rmm_page_box box = {0};
 
-  return box;
+  for (size_t i = 0; i < line.count; i += 1) {
+    rmm_page_box piece = line.pieces[i].box;
+
+    if (!ordered(piece)) continue;
+
+    box = found ? rmm_box_union(box, piece) : piece;
+    found = true;
+  }
+
+  if (found) *out = box;
+
+  return found;
 }
 
 /* Length of the overlap between intervals [a, b] and [c, d], or zero if
@@ -199,9 +216,10 @@ static bool touched(rmm_page_box b, rmm_page_box p) {
  * Two identical words in different places are two different passages. */
 static rmm_status select_text(rmm_arena* arena, rmm_page_box band,
                               const rmm_line* lines, size_t count, size_t total,
-                              const rmm_page_box* spans, selection* out) {
+                              const rmm_page_box* spans, const bool* spanned,
+                              selection* out) {
   *out = (selection){0};
-  if (!total) return RMM_OK;
+  if (!total || !ordered(band)) return RMM_OK;
 
   identity* selected = nullptr;
   size_t used = 0, bytes = 0;
@@ -213,8 +231,10 @@ static rmm_status select_text(rmm_arena* arena, rmm_page_box band,
 
     if (!line.count) continue;
 
-    rmm_page_box bounds = spans ? spans[i] : span(line);
+    rmm_page_box bounds = {0};
 
+    if (spans ? !spanned[i] : !span(line, &bounds)) continue;
+    if (spans) bounds = spans[i];
     if (!covers(band, bounds)) continue;
 
     bool whole = covers_whole_width(band, bounds);
@@ -222,12 +242,14 @@ static rmm_status select_text(rmm_arena* arena, rmm_page_box band,
 
     if (!whole) {
       for (size_t j = 0; j < line.count && !half; j += 1)
-        half = half_covered(band, line.pieces[j].box);
+        half = ordered(line.pieces[j].box) &&
+               half_covered(band, line.pieces[j].box);
     }
 
     for (size_t j = 0; j < line.count; j += 1) {
       rmm_placed_text p = line.pieces[j];
 
+      if (!ordered(p.box)) continue;
       if (!whole && !(half ? half_covered(band, p.box) : touched(band, p.box)))
         continue;
       if (p.text.length > SIZE_MAX - bytes ||
@@ -326,6 +348,9 @@ typedef struct {
   size_t line_count, total;
   /* Each page line's bounds, or null when select_text computes them. */
   const rmm_page_box* spans;
+  /* Whether each page line has bounds in spans: false for a line whose
+   * pieces are all inverted. */
+  const bool* spanned;
   /* The alternate readings. */
   const rmm_band_reading* alone;
   /* Number of alternate readings. */
@@ -389,7 +414,7 @@ static rmm_status merge_alone_readings(passage_build* b, rmm_arena* scratch,
 
   return select_text(scratch, b->bands[band], b->alone[own].lines,
                      b->alone[own].line_count, b->alone_totals[own], nullptr,
-                     cut);
+                     nullptr, cut);
 }
 
 /* Reads band from the page and from its alternate reading, then either
@@ -399,8 +424,9 @@ static rmm_status merge_alone_readings(passage_build* b, rmm_arena* scratch,
 static rmm_status build_page_passage(passage_build* b, rmm_arena* scratch,
                                      size_t band) {
   selection page = {0}, cut = {0};
-  rmm_status status = select_text(scratch, b->bands[band], b->lines,
-                                  b->line_count, b->total, b->spans, &page);
+  rmm_status status =
+      select_text(scratch, b->bands[band], b->lines, b->line_count, b->total,
+                  b->spans, b->spanned, &page);
 
   if (status != RMM_OK) return status;
 
@@ -549,16 +575,18 @@ rmm_status rmm_text_passages(const rmm_page_box* bands, size_t band_count,
    * store their own bounds, so a second copy rarely helps sparse pages. */
   if (band_count > 1 && total > line_count) {
     rmm_page_box* spans = rmm_arena_array(work, line_count, sizeof *spans);
+    bool* spanned = rmm_arena_calloc(work, line_count, sizeof *spanned);
 
-    if (!spans) {
+    if (!spans || !spanned) {
       status = RMM_ERR_OUT_OF_MEMORY;
       goto fail;
     }
 
     for (size_t i = 0; i < line_count; i += 1)
-      if (lines[i].count) spans[i] = span(lines[i]);
+      spanned[i] = span(lines[i], &spans[i]);
 
     b.spans = spans;
+    b.spanned = spanned;
   }
 
   for (size_t i = 0; i < band_count; i += 1) {
@@ -792,14 +820,16 @@ static void match_lines_to_strips(brought_build* b) {
   for (size_t i = 0; i < b->line_count; i += 1) {
     b->assignment[i] = SIZE_MAX;
 
-    if (!b->lines[i].count) continue;
+    rmm_page_box box;
 
-    rmm_page_box box = span(b->lines[i]);
+    if (!span(b->lines[i], &box)) continue;
+
     double middle = (box.y0 + box.y1) / 2;
 
     for (size_t j = 0; j < b->paired; j += 1) {
       rmm_page_box sheet = b->strips[j].in_sheet;
 
+      if (!ordered(sheet) || !ordered(b->strips[j].on_page)) continue;
       if (!(sheet.y0 <= middle && middle <= sheet.y1)) continue;
 
       band_probe probe = {b->groups, b->numbered[j]};
@@ -838,21 +868,31 @@ static rmm_status copy_groups(brought_build* b) {
       size_t group = b->assignment[i];
       rmm_line line = b->lines[i];
       rmm_mark_strip strip = b->strips[b->chosen[i]];
+      size_t kept = 0;
+
+      for (size_t j = 0; j < line.count; j += 1)
+        kept += ordered(line.pieces[j].box);
+
       rmm_placed_text* pieces =
-          rmm_arena_calloc(b->arena, line.count, sizeof *pieces);
+          rmm_arena_calloc(b->arena, kept, sizeof *pieces);
 
       if (!pieces) return RMM_ERR_OUT_OF_MEMORY;
 
+      size_t at = 0;
+
       for (size_t j = 0; j < line.count; j += 1) {
-        pieces[j].box = rmm_box_within(
+        if (!ordered(line.pieces[j].box)) continue;
+
+        rmm_placed_text* p = &pieces[at++];
+        p->box = rmm_box_within(
             rmm_box_inside(line.pieces[j].box, strip.in_sheet), strip.on_page);
 
-        if (!rmm_box_valid(pieces[j].box)) return RMM_ERR_INVALID_ARGUMENT;
-        if (!copy_string(b->arena, line.pieces[j].text, &pieces[j].text))
+        if (!rmm_box_valid(p->box)) return RMM_ERR_INVALID_ARGUMENT;
+        if (!copy_string(b->arena, line.pieces[j].text, &p->text))
           return RMM_ERR_OUT_OF_MEMORY;
       }
 
-      b->group_lines[group][b->used[group]++] = (rmm_line){pieces, line.count};
+      b->group_lines[group][b->used[group]++] = (rmm_line){pieces, kept};
     }
 
   return RMM_OK;
