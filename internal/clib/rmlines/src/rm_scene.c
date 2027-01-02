@@ -1796,20 +1796,234 @@ static bool record_flat_scalar(rmi_text_layout* layout, bool collect_map,
          rm_vec_push(&layout->flat_inline_image, &img);
 }
 
+/* Where the reader puts a bold or italic marker. Paper Pro exports of
+ * pages whose markers name impossible or missing neighbours (Weft's 312
+ * formatting captures) show the tablet does not simply follow the
+ * neighbours there: */
+typedef enum face_place {
+  /* By its neighbours, as any other record. */
+  FACE_PLACE_KEEP,
+  /* Not at all: it names a neighbour no older than itself, which no tablet
+   * that saw the neighbour first can have written. */
+  FACE_PLACE_NONE,
+  /* At the start of the text: its left neighbour is an older identifier
+   * the page no longer holds. */
+  FACE_PLACE_FIRST,
+  /* At the end of the text: its right neighbour stands before its left
+   * one, so no place satisfies both. */
+  FACE_PLACE_LAST,
+} face_place;
+
+/* Whether the record switches bold or italic on or off. */
+static bool is_face_marker(const text_item* item) {
+  return item->deleted == 0 && item->has_marker && item->marker >= 1 &&
+         item->marker <= 4;
+}
+
+/* Whether `ref` names an identifier no older than `own` other than `own`
+ * itself: a counter grows with every edit, so a neighbour named by a record
+ * is always older than the record. */
+static bool names_newer(rm_crdt_id ref, rm_crdt_id own) {
+  return !rm_crdt_equal(ref, RM_CRDT_NONE) && !rm_crdt_equal(ref, own) &&
+         ref.counter >= own.counter;
+}
+
+/* The records `compose` orders, with the face markers' places decided.
+ * `view` is a copy of `items` in which the markers that `place` does not
+ * keep have no neighbours, so they cannot move the characters around them.
+ * Both arrays are allocated here and freed by the caller; both stay null
+ * when no record is a face marker, and every record keeps its place. */
+static rm_status place_face_markers(const text_item* items, size_t count,
+                                    text_item** out_view, uint8_t** out_place) {
+  *out_view = nullptr;
+  *out_place = nullptr;
+
+  size_t marker = 0;
+
+  while (marker < count && !is_face_marker(&items[marker])) marker++;
+
+  if (marker == count) return RM_OK;
+
+  text_item* view = malloc(count * sizeof *view);
+  uint8_t* place = calloc(count, 1);
+  uint32_t* order = nullptr;
+  uint64_t* step_of = nullptr;
+  rm_idmap first, last;
+  rm_idmap_init(&first);
+  rm_idmap_init(&last);
+  rm_status status = RM_ERR_OUT_OF_MEMORY;
+  bool any = false;
+
+  if (view == nullptr || place == nullptr) goto done;
+
+  memcpy(view, items, count * sizeof *view);
+
+  /* The record that starts with an identifier, and the one that ends with
+   * it: the split put every named neighbour on a record boundary. */
+  for (size_t i = 0; i < count; i++) {
+    rm_crdt_id id = items[i].id;
+
+    if (rm_crdt_equal(id, RM_CRDT_NONE)) continue;
+    if (!rm_idmap_set(&first, id, i)) goto done;
+
+    id.counter = rmi_span_last(id.counter, rmi_text_item_span(&items[i]));
+
+    if (!rm_idmap_set(&last, id, i)) goto done;
+  }
+
+  for (size_t i = 0; i < count; i++) {
+    if (!is_face_marker(&items[i])) continue;
+
+    const text_item* item = &items[i];
+    uint64_t found;
+
+    if (names_newer(item->left, item->id) ||
+        names_newer(item->right, item->id)) {
+      place[i] = FACE_PLACE_NONE;
+    } else if (!rm_crdt_equal(item->left, RM_CRDT_NONE) &&
+               !rm_idmap_get(&last, item->left, &found)) {
+      place[i] = FACE_PLACE_FIRST;
+    } else {
+      any = true;
+      continue;
+    }
+
+    view[i].left = view[i].right = RM_CRDT_NONE;
+  }
+
+  /* A marker whose right neighbour reads before its left one: found on an
+   * order where no marker is held to its right neighbour, which would
+   * otherwise drag the characters behind the marker. */
+  if (any) {
+    text_item* loose = malloc(count * sizeof *loose);
+
+    if (loose == nullptr) goto done;
+
+    memcpy(loose, view, count * sizeof *loose);
+
+    for (size_t i = 0; i < count; i++)
+      if (is_face_marker(&items[i])) loose[i].right = RM_CRDT_NONE;
+
+    bool ordered = rm_text_record_order(loose, count, &order, nullptr);
+    free(loose);
+
+    if (!ordered) goto done;
+
+    step_of = malloc(count * sizeof *step_of);
+
+    if (step_of == nullptr) goto done;
+
+    for (size_t step = 0; step < count; step++) step_of[order[step]] = step;
+
+    for (size_t i = 0; i < count; i++) {
+      if (!is_face_marker(&items[i]) || place[i] != FACE_PLACE_KEEP) continue;
+
+      uint64_t left, right;
+
+      if (!rm_idmap_get(&first, items[i].right, &right) ||
+          !rm_idmap_get(&last, items[i].left, &left))
+        continue;
+
+      if (step_of[right] < step_of[left]) {
+        place[i] = FACE_PLACE_LAST;
+        view[i].left = view[i].right = RM_CRDT_NONE;
+      }
+    }
+  }
+
+  *out_view = view;
+  *out_place = place;
+  view = nullptr;
+  place = nullptr;
+  status = RM_OK;
+
+done:
+  free(view);
+  free(place);
+  free(order);
+  free(step_of);
+  rm_idmap_free(&first);
+  rm_idmap_free(&last);
+  return status;
+}
+
+/* The order to walk: `order` with the markers `place` puts first moved to
+ * the front and those it puts last moved to the back, each group keeping
+ * its order. One stable partition through `scratch`, which holds `count`
+ * entries. */
+static void move_face_markers(uint32_t* order, size_t count,
+                              const uint8_t* place, uint32_t* scratch) {
+  size_t at = 0;
+
+  for (uint8_t want = 0; want < 3; want++) {
+    for (size_t step = 0; step < count; step++) {
+      uint8_t p = place[order[step]];
+      uint8_t group = p == FACE_PLACE_FIRST ? 0 : p == FACE_PLACE_LAST ? 2 : 1;
+
+      if (group == want) scratch[at++] = order[step];
+    }
+  }
+
+  memcpy(order, scratch, count * sizeof *order);
+}
+
 /* The text, its line numbers and its faces — one walk of the items in
  * document order.
  *
  * One walk and not three, so that what gets drawn, what the handwriting is
- * positioned against and what is set in bold cannot drift apart. */
+ * positioned against and what is set in bold cannot drift apart.
+ *
+ * A face holds only between a marker that switches it on and a later one
+ * that switches it off: an opening marker with no closing one after it sets
+ * nothing, as on the tablet. */
 static rm_status compose(const text_item* items, size_t count, bool collect_map,
                          rmi_text_layout* layout, bool* conflict) {
   uint32_t* order = nullptr;
+  text_item* view = nullptr;
+  uint8_t* place = nullptr;
+  uint8_t* closes_later = nullptr;
+  rm_status status = place_face_markers(items, count, &view, &place);
+
+  if (status != RM_OK) return status;
+  if (view != nullptr) items = view;
 
   if (!rm_text_record_order(items, count, &order, conflict)) {
+    free(view);
+    free(place);
     return RM_ERR_OUT_OF_MEMORY;
   }
 
-  rm_status status = RM_OK;
+  if (place != nullptr) {
+    uint32_t* scratch = malloc(count * sizeof *scratch);
+
+    if (scratch == nullptr) {
+      status = RM_ERR_OUT_OF_MEMORY;
+      goto done;
+    }
+
+    move_face_markers(order, count, place, scratch);
+    free(scratch);
+  }
+
+  /* For each step, the faces some later marker switches off. */
+  closes_later = calloc(count + 1u, 1);
+
+  if (closes_later == nullptr) {
+    status = RM_ERR_OUT_OF_MEMORY;
+    goto done;
+  }
+
+  for (size_t step = count; step > 0; step--) {
+    const text_item* item = &items[order[step - 1]];
+    uint8_t closed = closes_later[step];
+
+    if (is_face_marker(item) && place[order[step - 1]] != FACE_PLACE_NONE) {
+      if (item->marker == 2) closed |= FACE_BOLD;
+      if (item->marker == 4) closed |= FACE_ITALIC;
+    }
+
+    closes_later[step - 1] = closed;
+  }
 
   if (!layout_push_line(layout)) {
     status = RM_ERR_OUT_OF_MEMORY;
@@ -1828,17 +2042,18 @@ static rm_status compose(const text_item* items, size_t count, bool collect_map,
     const text_item* item = &items[order[step]];
 
     if (item->deleted != 0) continue;
+    if (place != nullptr && place[order[step]] == FACE_PLACE_NONE) continue;
 
     if (item->has_marker) {
       switch (item->marker) {
         case 1:
-          face |= FACE_BOLD;
+          face |= closes_later[step + 1] & FACE_BOLD;
           break;
         case 2:
           face &= (uint8_t)~FACE_BOLD;
           break;
         case 3:
-          face |= FACE_ITALIC;
+          face |= closes_later[step + 1] & FACE_ITALIC;
           break;
         case 4:
           face &= (uint8_t)~FACE_ITALIC;
@@ -2002,6 +2217,9 @@ static rm_status compose(const text_item* items, size_t count, bool collect_map,
 
 done:
   free(order);
+  free(view);
+  free(place);
+  free(closes_later);
   return status;
 }
 

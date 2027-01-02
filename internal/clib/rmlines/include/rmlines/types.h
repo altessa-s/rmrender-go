@@ -408,8 +408,11 @@ RM_API bool rm_paragraph_format_has_ticked_nested_items(
  *
  * Bold and italic are not properties of a paragraph: they are marked up on
  * the characters, by a pair of empty text records fencing the stretch off.
- * The range counts Unicode scalars of the line it belongs to, from nought,
- * and is half-open: [start, end). */
+ * A stretch opened and never closed is plain, as the tablet shows it; a
+ * marker naming a neighbour newer than itself is not read, and one whose
+ * neighbours cross stands at the end of the text. The range counts Unicode
+ * scalars of the line it belongs to, from nought, and is half-open:
+ * [start, end). */
 typedef struct rm_face_run {
   /* First Unicode scalar of the run, counted from nought in its line. */
   int32_t start;
